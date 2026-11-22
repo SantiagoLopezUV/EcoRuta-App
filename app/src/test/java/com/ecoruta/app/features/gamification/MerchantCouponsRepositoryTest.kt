@@ -19,6 +19,7 @@ class MerchantCouponsRepositoryTest {
     @Before
     fun setUp() {
         repository = FakeGamificationRepository()
+        repository.coupons.clear()
     }
 
     // Valida que el comercio pueda crear un cupón con sus datos y quede activo por defecto
