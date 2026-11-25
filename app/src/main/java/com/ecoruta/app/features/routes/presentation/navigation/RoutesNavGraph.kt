@@ -27,7 +27,6 @@ import com.ecoruta.app.core.navigation.navigateToPublicTab
 import com.ecoruta.app.features.profile.presentation.ProfileUiState
 import com.ecoruta.app.features.profile.presentation.ProfileViewModel
 import com.ecoruta.app.features.routes.presentation.map.AppNotification
-import com.ecoruta.app.features.routes.presentation.map.CollectionRoute
 import com.ecoruta.app.features.routes.presentation.map.GuestNotificationsScreen
 import com.ecoruta.app.features.routes.presentation.map.HomeActions
 import com.ecoruta.app.features.routes.presentation.map.HomeScreen
@@ -35,22 +34,20 @@ import com.ecoruta.app.features.routes.presentation.map.Neighborhood
 import com.ecoruta.app.features.routes.presentation.map.NeighborhoodSelectionActions
 import com.ecoruta.app.features.routes.presentation.map.NeighborhoodSelectionScreen
 import com.ecoruta.app.features.routes.presentation.map.NeighborhoodSelectionUiState
+import com.ecoruta.app.features.routes.presentation.map.NeighborhoodRoutesViewModel
 import com.ecoruta.app.features.routes.presentation.map.NotificationKind
 import com.ecoruta.app.features.routes.presentation.map.NotificationsActions
 import com.ecoruta.app.features.routes.presentation.map.NotificationsScreen
 import com.ecoruta.app.features.routes.presentation.map.NotificationsUiState
 import com.ecoruta.app.features.routes.presentation.map.PublicService
 import com.ecoruta.app.features.routes.presentation.map.RouteActions
-import com.ecoruta.app.features.routes.presentation.map.RouteLiveStatus
 import com.ecoruta.app.features.routes.presentation.map.RouteScreen
-import com.ecoruta.app.features.routes.presentation.map.RouteUiState
 import com.ecoruta.app.features.routes.presentation.radar.ProximityAlertEvent
 import com.ecoruta.app.features.routes.presentation.radar.ProximityAlertScreen
 import com.ecoruta.app.features.routes.presentation.radar.ProximityAlertsViewModel
 import com.ecoruta.app.features.routes.presentation.radar.RadarActions
 import com.ecoruta.app.features.routes.presentation.radar.RadarScreen
 import com.ecoruta.app.features.routes.presentation.radar.RadarUiState
-import java.util.Calendar
 
 private val SampleNeighborhoods = listOf(
     Neighborhood("ejemplo-la-esperanza", "La Esperanza"),
@@ -180,16 +177,16 @@ private fun NavGraphBuilder.neighborhoodDestinations(
             arguments = idArgument,
         ) { entry ->
             val id = entry.arguments?.getString(EcoRutaDestination.ARG_ID).orEmpty()
-            val neighborhood = SampleNeighborhoods.find { it.id == id } ?: SampleNeighborhoods.first()
-            val route = CollectionRoute(
-                neighborhood = neighborhood,
-                days = listOf(Calendar.MONDAY, Calendar.WEDNESDAY, Calendar.FRIDAY),
-                startMinute = 7 * 60,
-                endMinute = 11 * 60,
-                liveStatus = RouteLiveStatus.EN_CURSO,
-            )
+            val viewModel: NeighborhoodRoutesViewModel = hiltViewModel()
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+            // Pide al ViewModel la ruta del barrio que llega en la navegación
+            LaunchedEffect(id) {
+                viewModel.setNeighborhood(id)
+            }
+
             RouteScreen(
-                state = RouteUiState.Loaded(route = route, isSample = true),
+                state = state,
                 isSignedIn = signedIn,
                 actions = RouteActions(
                     onBack = { navController.popBackStack() },
@@ -198,7 +195,7 @@ private fun NavGraphBuilder.neighborhoodDestinations(
                             launchSingleTop = true
                         }
                     },
-                    onRetry = {},
+                    onRetry = viewModel::onRetry,
                     onTabClick = tabClick(signedIn),
                 ),
             )
