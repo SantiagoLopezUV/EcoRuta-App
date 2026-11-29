@@ -14,6 +14,7 @@ import com.ecoruta.app.features.circular_economy.domain.model.RecyclableListing
 import com.ecoruta.app.features.circular_economy.domain.repository.CircularEconomyRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -38,13 +39,15 @@ class DeliveryQrViewModel @Inject constructor(
         loadQrCode()
     }
 
-    // Carga la publicación y el token de entrega; programa la renovación automática al expirar
+    // Carga la publicación y el token de entrega en paralelo; programa la renovación automática al expirar
     fun loadQrCode() {
         refreshJob?.cancel()
         _state.value = DeliveryCodeUiState(isLoading = true)
         viewModelScope.launch {
-            val listingResult = repository.getListing(listingId)
-            val tokenResult = repository.requestDeliveryCode(listingId)
+            val listingDeferred = async { repository.getListing(listingId) }
+            val tokenDeferred = async { repository.requestDeliveryCode(listingId) }
+            val listingResult = listingDeferred.await()
+            val tokenResult = tokenDeferred.await()
 
             if (tokenResult.isFailure) {
                 _state.value = DeliveryCodeUiState(
@@ -77,23 +80,23 @@ class DeliveryQrViewModel @Inject constructor(
     private fun RecyclableListing.toPresentation(): RecyclingPublication = RecyclingPublication(
         id = id,
         code = code,
-        material = when (material.uppercase()) {
+        material = when (material.uppercase().trim()) {
             "PET" -> MaterialType.PET
-            "CARDBOARD", "CARTON", "CARTÓN" -> MaterialType.CARDBOARD
-            "GLASS", "VIDRIO" -> MaterialType.GLASS
-            else -> MaterialType.OTHER
+            "CARTON", "CARTÓN", "CARDBOARD" -> MaterialType.CARTON
+            "VIDRIO", "GLASS" -> MaterialType.VIDRIO
+            else -> MaterialType.OTRO
         },
         otherMaterial = otherMaterial,
-        volume = when (volume.uppercase()) {
-            "LARGE_BAG", "BOLSA_GRANDE" -> MaterialVolume.LARGE_BAG
-            "BULKY", "VOLUMINOSO" -> MaterialVolume.BULKY
-            else -> MaterialVolume.SMALL_BAG
+        volume = when (volume.uppercase().trim().replace(' ', '_')) {
+            "BOLSA_GRANDE", "LARGE_BAG" -> MaterialVolume.BOLSA_GRANDE
+            "VOLUMINOSO", "BULKY" -> MaterialVolume.VOLUMINOSO
+            else -> MaterialVolume.BOLSA_PEQUENA
         },
         address = address,
-        status = when (status.uppercase()) {
-            "EN_CAMINO", "ON_THE_WAY" -> PublicationStatus.EN_CAMINO
-            "ENTREGADA", "DELIVERED" -> PublicationStatus.ENTREGADA
-            "CANCELADA", "CANCELLED" -> PublicationStatus.CANCELADA
+        status = when (status.uppercase().trim()) {
+            "RESERVADO", "RESERVADA", "EN_CAMINO", "ON_THE_WAY" -> PublicationStatus.RESERVADO
+            "COMPLETADO", "COMPLETADA", "ENTREGADA", "DELIVERED" -> PublicationStatus.COMPLETADO
+            "CANCELADO", "CANCELADA", "CANCELLED" -> PublicationStatus.CANCELADO
             else -> PublicationStatus.DISPONIBLE
         },
         createdAtMillis = createdAtMillis,

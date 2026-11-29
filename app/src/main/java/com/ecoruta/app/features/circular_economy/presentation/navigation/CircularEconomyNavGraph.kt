@@ -28,6 +28,7 @@ import com.ecoruta.app.features.circular_economy.presentation.publish.DeliveryCo
 import com.ecoruta.app.features.circular_economy.presentation.publish.DeliveryCodeScreen
 import com.ecoruta.app.features.circular_economy.presentation.publish.DeliveryCodeUiState
 import com.ecoruta.app.features.circular_economy.presentation.publish.DeliveryCompletedScreen
+import com.ecoruta.app.features.circular_economy.presentation.publish.DeliveryQrViewModel
 import com.ecoruta.app.features.circular_economy.presentation.publish.ListingsViewModel
 import com.ecoruta.app.features.circular_economy.presentation.publish.PublicationDetailActions
 import com.ecoruta.app.features.circular_economy.presentation.publish.PublicationDetailScreen
@@ -183,39 +184,13 @@ fun NavGraphBuilder.circularEconomyGraph(
         )
     }
 
-    composable(EcoRutaDestination.DELIVERY_CODE, arguments = idArgument) { backStackEntry ->
-        val id = backStackEntry.arguments?.getString(EcoRutaDestination.ARG_ID).orEmpty()
-        val parentEntry = remember(backStackEntry) {
-            try {
-                navController.getBackStackEntry(EcoRutaDestination.RECYCLING)
-            } catch (_: Exception) {
-                backStackEntry
-            }
-        }
-        val viewModel: ListingsViewModel = hiltViewModel(parentEntry)
-        val homeState by viewModel.homeState.collectAsStateWithLifecycle()
-        var publication by remember(id) {
-            mutableStateOf((homeState as? RecyclingHomeUiState.Loaded)?.publications?.find { it.id == id })
-        }
+    composable(EcoRutaDestination.DELIVERY_CODE, arguments = idArgument) {
+        val qrViewModel: DeliveryQrViewModel = hiltViewModel()
+        val state by qrViewModel.state.collectAsStateWithLifecycle()
 
-        LaunchedEffect(id, homeState) {
-            val fromHome = (homeState as? RecyclingHomeUiState.Loaded)?.publications?.find { it.id == id }
-            if (fromHome != null) {
-                publication = fromHome
-            } else if (publication == null) {
-                viewModel.getListingById(id).onSuccess { publication = it }
-            }
-        }
-
-        val code = DeliveryCode(token = "ECO-4829", expiresAtMillis = System.currentTimeMillis() + DeliveryCode.VALIDITY_MS)
         DeliveryCodeScreen(
-            state = DeliveryCodeUiState(
-                isLoading = publication == null,
-                publication = publication,
-                code = code,
-                isSample = false,
-            ),
-            onRenew = {},
+            state = state,
+            onRenew = qrViewModel::loadQrCode,
             onBack = { navController.popBackStack() },
         )
     }
