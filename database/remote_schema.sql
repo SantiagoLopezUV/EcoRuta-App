@@ -180,7 +180,7 @@ BEGIN
   --Registra la transacción de EcoPuntos
   INSERT INTO public.ecopoints_transactions (
     citizen_id,
-    amount,
+    points,
     reason_code,
     completion_id
   ) VALUES (
