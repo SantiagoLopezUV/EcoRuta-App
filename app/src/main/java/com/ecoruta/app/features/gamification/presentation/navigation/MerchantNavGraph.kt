@@ -6,6 +6,7 @@ package com.ecoruta.app.features.gamification.presentation.navigation
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
@@ -15,11 +16,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.core.content.ContextCompat
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.composable
+import androidx.navigation.navArgument
 import com.ecoruta.app.R
 import com.ecoruta.app.core.navigation.EcoRutaDestination
+import com.ecoruta.app.core.navigation.NavigationDestination
 import com.ecoruta.app.core.navigation.components.MerchantTab
 import com.ecoruta.app.core.navigation.goToPublicHomeAfterSignOut
 import com.ecoruta.app.core.ui.components.EcoSystemStateScreen
@@ -29,6 +35,7 @@ import com.ecoruta.app.features.gamification.presentation.cashier_validation.Mer
 import com.ecoruta.app.features.gamification.presentation.cashier_validation.MerchantCashierScreen
 import com.ecoruta.app.features.gamification.presentation.cashier_validation.MerchantCashierUiState
 import com.ecoruta.app.features.gamification.presentation.cashier_validation.MerchantCouponValidatedScreen
+import com.ecoruta.app.features.gamification.presentation.merchant_coupons.CouponManagementViewModel
 import com.ecoruta.app.features.gamification.presentation.merchant_coupons.MerchantCouponFormActions
 import com.ecoruta.app.features.gamification.presentation.merchant_coupons.MerchantCouponFormUiState
 import com.ecoruta.app.features.gamification.presentation.merchant_coupons.MerchantCouponPublishedActions
@@ -74,26 +81,46 @@ fun NavGraphBuilder.merchantGraph(navController: NavHostController) {
         )
     }
 
-    composable(EcoRutaDestination.MERCHANT_CREATE_COUPON) {
-        var state by remember { mutableStateOf(MerchantCouponFormUiState()) }
+    composable(EcoRutaDestination.MERCHANT_CREATE_COUPON) { backStackEntry ->
+        val viewModel: CouponManagementViewModel = hiltViewModel(backStackEntry)
+        val state by viewModel.formState.collectAsStateWithLifecycle()
+
         MerchantCreateCouponScreen(
             state = state,
             actions = MerchantCouponFormActions(
-                onTitleChange = { state = state.copy(title = it) },
-                onDescriptionChange = { state = state.copy(description = it) },
-                onPointsChange = { state = state.copy(pointsCost = it) },
-                onQuantityChange = { state = state.copy(quantity = it) },
-                onDateChange = { state = state.copy(validUntilMillis = it) },
-                onDatePickerToggle = { state = state.copy(isDatePickerOpen = it) },
-                onSubmit = { open(EcoRutaDestination.MERCHANT_COUPON_PUBLISHED) },
+                onTitleChange = viewModel::onTitleChange,
+                onDescriptionChange = viewModel::onDescriptionChange,
+                onPointsChange = viewModel::onPointsChange,
+                onQuantityChange = viewModel::onQuantityChange,
+                onDateChange = viewModel::onDateChange,
+                onDatePickerToggle = viewModel::onDatePickerToggle,
+                onSubmit = {
+                    viewModel.onSubmit {
+                        open(EcoRutaDestination.MERCHANT_COUPON_PUBLISHED)
+                    }
+                },
             ),
             onTabClick = tabClick,
         )
     }
 
-    composable(EcoRutaDestination.MERCHANT_COUPON_PUBLISHED) {
+    composable(EcoRutaDestination.MERCHANT_COUPON_PUBLISHED) { backStackEntry ->
+        val createCouponEntry = remember(backStackEntry) {
+            runCatching { navController.getBackStackEntry(EcoRutaDestination.MERCHANT_CREATE_COUPON) }.getOrNull()
+        }
+        val viewModel: CouponManagementViewModel = if (createCouponEntry != null) {
+            hiltViewModel(createCouponEntry)
+        } else {
+            hiltViewModel()
+        }
+        val publishedState by viewModel.publishedState.collectAsStateWithLifecycle()
+
+        BackHandler {
+            tabClick(MerchantTab.MY_COUPONS)
+        }
+
         MerchantCouponPublishedScreen(
-            state = MerchantCouponPublishedUiState(),
+            state = publishedState,
             actions = MerchantCouponPublishedActions(
                 onViewMyCoupons = { tabClick(MerchantTab.MY_COUPONS) },
                 onBackToDashboard = { tabClick(MerchantTab.DASHBOARD) },
@@ -103,35 +130,43 @@ fun NavGraphBuilder.merchantGraph(navController: NavHostController) {
     }
 
     composable(EcoRutaDestination.MERCHANT_COUPONS) {
-        var state by remember { mutableStateOf(MerchantCouponsUiState()) }
+        val viewModel: CouponManagementViewModel = hiltViewModel()
+        val state by viewModel.couponsState.collectAsStateWithLifecycle()
+
         MerchantCouponsScreen(
             state = state,
             actions = MerchantCouponsActions(
                 onEditCoupon = { open(EcoRutaDestination.merchantEditCoupon(it.id)) },
-                onDeactivateCoupon = { state = state.copy(couponToDeactivate = it) },
-                // Sin servidor la confirmación solo cierra el diálogo hasta que exista el ViewModel
-                onConfirmDeactivate = { state = state.copy(couponToDeactivate = null) },
-                onDismissDeactivate = { state = state.copy(couponToDeactivate = null) },
+                onDeactivateCoupon = viewModel::onDeactivateCoupon,
+                onConfirmDeactivate = viewModel::onConfirmDeactivate,
+                onDismissDeactivate = viewModel::onDismissDeactivate,
                 onCreateCoupon = { tabClick(MerchantTab.CREATE_COUPON) },
                 onTabClick = tabClick,
             ),
         )
     }
 
-    composable(EcoRutaDestination.MERCHANT_EDIT_COUPON) {
-        // Sin datos del servidor el cupón elegido no se puede cargar y se muestra como inexistente
-        var state by remember { mutableStateOf(MerchantCouponFormUiState(isCouponMissing = true)) }
+    val idArgument = listOf(navArgument(NavigationDestination.ARG_ID) { type = NavType.StringType })
+
+    composable(EcoRutaDestination.MERCHANT_EDIT_COUPON, arguments = idArgument) {
+        val viewModel: CouponManagementViewModel = hiltViewModel()
+        val state by viewModel.formState.collectAsStateWithLifecycle()
+
         MerchantEditCouponScreen(
             state = state,
             actions = MerchantCouponFormActions(
-                onTitleChange = { state = state.copy(title = it) },
-                onDescriptionChange = { state = state.copy(description = it) },
-                onPointsChange = { state = state.copy(pointsCost = it) },
-                onQuantityChange = { state = state.copy(quantity = it) },
-                onDateChange = { state = state.copy(validUntilMillis = it) },
-                onDatePickerToggle = { state = state.copy(isDatePickerOpen = it) },
-                onActiveChange = { state = state.copy(isActive = it) },
-                onSubmit = { tabClick(MerchantTab.MY_COUPONS) },
+                onTitleChange = viewModel::onTitleChange,
+                onDescriptionChange = viewModel::onDescriptionChange,
+                onPointsChange = viewModel::onPointsChange,
+                onQuantityChange = viewModel::onQuantityChange,
+                onDateChange = viewModel::onDateChange,
+                onDatePickerToggle = viewModel::onDatePickerToggle,
+                onActiveChange = viewModel::onActiveChange,
+                onSubmit = {
+                    viewModel.onSubmit {
+                        tabClick(MerchantTab.MY_COUPONS)
+                    }
+                },
             ),
             onBackToMyCoupons = { tabClick(MerchantTab.MY_COUPONS) },
             onTabClick = tabClick,

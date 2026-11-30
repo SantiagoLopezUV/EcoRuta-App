@@ -7,11 +7,12 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ecoruta.app.core.navigation.NavigationDestination
-import com.ecoruta.app.features.gamification.domain.model.MerchantCouponModel
+import com.ecoruta.app.features.gamification.domain.model.BenefitCoupon
 import com.ecoruta.app.features.gamification.domain.repository.GamificationRepository
 import com.ecoruta.app.features.gamification.presentation.merchant_dashboard.MerchantCoupon
 import com.ecoruta.app.features.profile.domain.repository.ProfileRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,6 +39,9 @@ class CouponManagementViewModel @Inject constructor(
     private val _formState = MutableStateFlow(MerchantCouponFormUiState())
     val formState: StateFlow<MerchantCouponFormUiState> = _formState.asStateFlow()
 
+    private val _publishedState = MutableStateFlow(MerchantCouponPublishedUiState())
+    val publishedState: StateFlow<MerchantCouponPublishedUiState> = _publishedState.asStateFlow()
+
     init {
         loadCoupons()
         if (editCouponId != null) loadCouponForEdit(editCouponId)
@@ -47,8 +51,10 @@ class CouponManagementViewModel @Inject constructor(
     fun loadCoupons() {
         _couponsState.update { it.copy(isLoading = true, hasError = false) }
         viewModelScope.launch {
-            val profileResult = profileRepository.getProfile()
-            val couponsResult = gamificationRepository.getMerchantCoupons()
+            val profileDeferred = async { profileRepository.getProfile() }
+            val couponsDeferred = async { gamificationRepository.getMerchantCoupons() }
+            val profileResult = profileDeferred.await()
+            val couponsResult = couponsDeferred.await()
 
             if (couponsResult.isFailure) {
                 _couponsState.update { it.copy(isLoading = false, hasError = true) }
@@ -59,7 +65,7 @@ class CouponManagementViewModel @Inject constructor(
                 it.copy(
                     isLoading = false,
                     storeName = profileResult.getOrNull()?.fullName.orEmpty(),
-                    coupons = couponsResult.getOrThrow().map { model -> model.toPresentation() },
+                    coupons = couponsResult.getOrThrow().map { coupon -> coupon.toPresentation() },
                 )
             }
         }
@@ -68,8 +74,11 @@ class CouponManagementViewModel @Inject constructor(
     // Pre-pobla el formulario con los datos del cupón a editar
     private fun loadCouponForEdit(id: String) {
         viewModelScope.launch {
-            val profileResult = profileRepository.getProfile()
-            val couponResult = gamificationRepository.getMerchantCoupon(id)
+            val profileDeferred = async { profileRepository.getProfile() }
+            val couponDeferred = async { gamificationRepository.getMerchantCoupon(id) }
+            val profileResult = profileDeferred.await()
+            val couponResult = couponDeferred.await()
+
             if (couponResult.isFailure) {
                 _formState.update { it.copy(isCouponMissing = true) }
                 return@launch
@@ -79,7 +88,7 @@ class CouponManagementViewModel @Inject constructor(
                 it.copy(
                     storeName = profileResult.getOrNull()?.fullName.orEmpty(),
                     title = coupon.title,
-                    description = coupon.description,
+                    description = coupon.subtitle,
                     pointsCost = coupon.pointsCost.toString(),
                     quantity = coupon.availableQuantity.toString(),
                     validUntilMillis = coupon.validUntilMillis,
@@ -98,7 +107,7 @@ class CouponManagementViewModel @Inject constructor(
     fun onActiveChange(active: Boolean) = _formState.update { it.copy(isActive = active) }
 
     // Valida todos los campos y llama al repositorio para crear o actualizar el cupón
-    fun onSubmit() {
+    fun onSubmit(onSuccess: () -> Unit = {}) {
         val form = _formState.value
         val invalid = buildSet {
             if (form.title.isBlank()) add(MerchantCouponField.TITLE)
@@ -116,23 +125,35 @@ class CouponManagementViewModel @Inject constructor(
             val result = if (editCouponId == null) {
                 gamificationRepository.createCoupon(
                     title = form.title.trim(),
-                    description = form.description.trim(),
                     pointsCost = form.pointsCost.toInt(),
-                    quantity = form.quantity.toInt(),
+                    quantityAvailable = form.quantity.toInt(),
                     validUntilMillis = form.validUntilMillis!!,
+                    description = form.description.trim(),
                 )
             } else {
                 gamificationRepository.updateCoupon(
-                    id = editCouponId,
+                    couponId = editCouponId,
                     title = form.title.trim(),
-                    description = form.description.trim(),
                     pointsCost = form.pointsCost.toInt(),
-                    quantity = form.quantity.toInt(),
+                    quantityAvailable = form.quantity.toInt(),
                     validUntilMillis = form.validUntilMillis!!,
+                    description = form.description.trim(),
                     isActive = form.isActive,
                 )
             }
-            _formState.update { it.copy(isSaving = false, hasError = result.isFailure) }
+            if (result.isSuccess) {
+                _formState.update { it.copy(isSaving = false, hasError = false) }
+                val created = result.getOrNull()
+                if (created != null && editCouponId == null) {
+                    _publishedState.value = MerchantCouponPublishedUiState(
+                        storeName = _couponsState.value.storeName.ifBlank { created.businessName },
+                        coupon = created.toPresentation(),
+                    )
+                }
+                onSuccess()
+            } else {
+                _formState.update { it.copy(isSaving = false, hasError = true) }
+            }
         }
     }
 
@@ -149,10 +170,10 @@ class CouponManagementViewModel @Inject constructor(
         }
     }
 
-    private fun MerchantCouponModel.toPresentation(): MerchantCoupon = MerchantCoupon(
+    private fun BenefitCoupon.toPresentation(): MerchantCoupon = MerchantCoupon(
         id = id,
         title = title,
-        description = description,
+        description = subtitle,
         pointsCost = pointsCost,
         availableQuantity = availableQuantity,
         validUntil = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(validUntilMillis)),

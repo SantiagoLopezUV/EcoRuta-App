@@ -102,6 +102,8 @@ class CouponManagementViewModelTest {
 
         assertEquals(1, fakeGamificationRepository.createCalls.size)
         assertFalse(viewModel.formState.value.hasError)
+        assertNotNull(viewModel.publishedState.value.coupon)
+        assertEquals("Descuento 15%", viewModel.publishedState.value.coupon?.title)
     }
 
     @Test
