@@ -46,15 +46,16 @@ class AuthRepositoryImpl @Inject constructor(
 
     // Obtiene el token FCM del dispositivo y lo registra en Supabase
     private suspend fun syncFcmTokenSafely() {
+        val fcmRepo = fcmTokenRepository ?: return
         try {
             val token = FirebaseMessaging.getInstance().token.await()
 
             val deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}"
 
-            fcmTokenRepository?.registerToken(
+            fcmRepo.registerToken(
                 token = token,
                 deviceModel = deviceModel
-            )?.onFailure { error ->
+            ).onFailure { error ->
                 Log.w(
                     "EcoRutaFCM",
                     "No se pudo registrar el token FCM: ${error.message}"
