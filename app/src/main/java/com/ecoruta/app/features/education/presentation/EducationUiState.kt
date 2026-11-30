@@ -57,4 +57,5 @@ data class SeparationGuideUiState(
     val isCompleting: Boolean = false,
     val reward: TopicReward? = null,
     val completedWithoutBackend: Boolean = false,
+    @param:StringRes val error: Int? = null,
 )
