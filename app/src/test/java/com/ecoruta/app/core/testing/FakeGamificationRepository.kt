@@ -13,6 +13,7 @@ class FakeGamificationRepository : GamificationRepository {
 
     // Permite forzar un error simulado en todas las operaciones
     var error: Throwable? = null
+    var redeemError: Throwable? = null
 
     // Saldo inicial de EcoPuntos simulado para las pruebas
     var balance: Int = 1_250
@@ -36,6 +37,7 @@ class FakeGamificationRepository : GamificationRepository {
             validUntilMillis = 1_795_996_800_000L,
             conditions = listOf("Un cupón por compra", "Presenta el código QR en caja"),
             category = "food",
+            isActive = true,
         ),
         BenefitCoupon(
             id = "CUP-02",
@@ -45,10 +47,14 @@ class FakeGamificationRepository : GamificationRepository {
             pointsCost = 300,
             availableQuantity = 10,
             validUntilMillis = 1_795_996_800_000L,
-            conditions = listOf("Mínimo de compra \$30.000"),
+            conditions = listOf("Mínimo de compra $30.000"),
             category = "groceries",
+            isActive = true,
         ),
     )
+
+    // Alias para compatibilidad con pruebas de directorio
+    val catalogCoupons: MutableList<BenefitCoupon> get() = availableCoupons
 
     // Cupones canjeados en memoria del ciudadano autenticado
     val redeemedCoupons = mutableListOf(
@@ -82,7 +88,7 @@ class FakeGamificationRepository : GamificationRepository {
             id = "CPN-02",
             businessName = "Comercio de Prueba",
             title = "Envío gratis",
-            subtitle = "Solo pedidos mayores a \$50.000",
+            subtitle = "Solo pedidos mayores a $50.000",
             pointsCost = 300,
             availableQuantity = 5,
             validUntilMillis = 1_780_000_000_000L,
@@ -107,29 +113,40 @@ class FakeGamificationRepository : GamificationRepository {
         availableCoupons.filter { it.availableQuantity > 0 }.toList()
     }
 
-    override suspend fun redeemCoupon(couponId: String): Result<RedeemedBenefitCoupon> = result {
-        require(couponId.isNotBlank()) { "El identificador del cupón no puede estar vacío" }
-        val coupon = availableCoupons.find { it.id == couponId }
-            ?: error("Cupón no encontrado con id: $couponId")
+    override suspend fun getCoupon(couponId: String): Result<BenefitCoupon> {
+        if (error != null) return Result.failure(error!!)
+        val coupon = availableCoupons.find { it.id == couponId } ?: coupons.find { it.id == couponId }
+            ?: return Result.failure(NoSuchElementException("Cupón no encontrado con id: $couponId"))
+        return Result.success(coupon)
+    }
 
-        require(balance >= coupon.pointsCost) {
-            "Saldo insuficiente: tienes $balance EcoPuntos y el cupón cuesta ${coupon.pointsCost}"
+    override suspend fun redeemCoupon(couponId: String): Result<RedeemedBenefitCoupon> {
+        if (error != null) return Result.failure(error!!)
+        if (redeemError != null) return Result.failure(redeemError!!)
+        return result {
+            require(couponId.isNotBlank()) { "El identificador del cupón no puede estar vacío" }
+            val coupon = availableCoupons.find { it.id == couponId }
+                ?: error("Cupón no encontrado con id: $couponId")
+
+            require(balance >= coupon.pointsCost) {
+                "Saldo insuficiente: tienes $balance EcoPuntos y el cupón cuesta ${coupon.pointsCost}"
+            }
+
+            balance -= coupon.pointsCost
+
+            val redeemed = RedeemedBenefitCoupon(
+                id = "RED-${redeemedCoupons.size + 1}",
+                couponId = coupon.id,
+                businessName = coupon.businessName,
+                title = coupon.title,
+                code = "ECO-${coupon.businessName.take(4).uppercase()}-${(1000..9999).random()}",
+                redeemedAtMillis = System.currentTimeMillis(),
+                pointsSpent = coupon.pointsCost,
+                validUntilMillis = coupon.validUntilMillis,
+            )
+            redeemedCoupons.add(redeemed)
+            redeemed
         }
-
-        balance -= coupon.pointsCost
-
-        val redeemed = RedeemedBenefitCoupon(
-            id = "RED-${redeemedCoupons.size + 1}",
-            couponId = coupon.id,
-            businessName = coupon.businessName,
-            title = coupon.title,
-            code = "ECO-${coupon.businessName.take(4).uppercase()}-${(1000..9999).random()}",
-            redeemedAtMillis = System.currentTimeMillis(),
-            pointsSpent = coupon.pointsCost,
-            validUntilMillis = coupon.validUntilMillis,
-        )
-        redeemedCoupons.add(redeemed)
-        redeemed
     }
 
     override suspend fun getMyCoupons(): Result<List<RedeemedBenefitCoupon>> = result {

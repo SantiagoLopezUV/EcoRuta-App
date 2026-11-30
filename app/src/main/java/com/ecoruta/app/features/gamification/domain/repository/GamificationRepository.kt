@@ -18,6 +18,9 @@ interface GamificationRepository {
     // Consulta el catálogo de cupones de beneficios disponibles con stock
     suspend fun getAvailableCoupons(): Result<List<BenefitCoupon>>
 
+    // Retorna un cupón individual del catálogo por su ID para el detalle de redención
+    suspend fun getCoupon(couponId: String): Result<BenefitCoupon>
+
     // Canjea un cupón de forma atómica debitando los EcoPuntos del ciudadano
     suspend fun redeemCoupon(couponId: String): Result<RedeemedBenefitCoupon>
 
