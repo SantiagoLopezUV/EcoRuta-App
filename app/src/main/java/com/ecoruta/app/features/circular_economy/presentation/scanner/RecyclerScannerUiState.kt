@@ -22,17 +22,27 @@ enum class ScanFailureReason {
 // Resultado de la verificación del código QR y la ubicación del reciclador
 sealed interface ScanResult {
     data object Completed : ScanResult
-    data class Failed(val reasons: List<ScanFailureReason> = ScanFailureReason.entries) : ScanResult
+    data class Failed(
+        val reasons: List<ScanFailureReason> = ScanFailureReason.entries,
+        val errorMessage: String? = null,
+    ) : ScanResult
 }
 
 // Estado visual del flujo de escaneo: entrega en verificación, volumen elegido y resultado
 data class RecyclerScannerUiState(
     val delivery: RecyclerDelivery? = null,
+    val pickupId: String? = null,
     // Permiso de cámara resuelto en la navegación y si el sistema ya no deja volver a pedirlo
     val hasCameraPermission: Boolean = false,
     val isCameraPermanentlyDenied: Boolean = false,
-    // Contenido del código QR leído por la cámara, pendiente de validar en la capa de lógica
+    // Código QR leído y coordenadas GPS del reciclador para validación presencial
     val scannedCode: String? = null,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
     val selectedVolume: DeliveredVolume = DeliveredVolume.LARGE_BAG,
+    val isSubmitting: Boolean = false,
+    val pointsAwarded: Int? = null,
+    val resultMessage: String? = null,
     val result: ScanResult = ScanResult.Completed,
+    val validationCompleted: Boolean = false,
 )

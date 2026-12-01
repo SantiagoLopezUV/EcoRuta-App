@@ -189,15 +189,24 @@ fun RecyclerScanResultScreen(
             description = stringResource(R.string.recycler_result_description),
         )
         when (val result = state.result) {
-            ScanResult.Completed -> CompletedCard(delivery = state.delivery)
-            is ScanResult.Failed -> FailedCard(reasons = result.reasons)
+            ScanResult.Completed -> CompletedCard(
+                delivery = state.delivery,
+                pointsAwarded = state.pointsAwarded,
+            )
+            is ScanResult.Failed -> FailedCard(
+                reasons = result.reasons,
+                errorMessage = result.errorMessage,
+            )
         }
         EcoPrimaryButton(text = stringResource(R.string.recycler_result_back_to_map), onClick = onBackToMap, height = 56.dp)
     }
 }
 
 @Composable
-private fun CompletedCard(delivery: RecyclerDelivery?) {
+private fun CompletedCard(
+    delivery: RecyclerDelivery?,
+    pointsAwarded: Int? = null,
+) {
     ResultCard {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(
@@ -212,6 +221,9 @@ private fun CompletedCard(delivery: RecyclerDelivery?) {
             Text(stringResource(R.string.recycler_result_completed), style = EcoTextStyles.ButtonText, color = EcoPrimary)
         }
         Text(stringResource(R.string.recycler_result_completed_body), style = EcoTextStyles.Subtitle, color = EcoSubtitle)
+        pointsAwarded?.let { points ->
+            Text("+$points EcoPuntos acreditados", style = EcoTextStyles.ButtonText, color = EcoGreenSecondary)
+        }
         delivery?.let {
             Text(it.title, style = EcoTextStyles.ButtonText, color = EcoTitle)
             Text(stringResource(R.string.recycler_result_volume, it.area, it.volume), style = EcoTextStyles.Subtitle, color = EcoSubtitle)
@@ -220,7 +232,10 @@ private fun CompletedCard(delivery: RecyclerDelivery?) {
 }
 
 @Composable
-private fun FailedCard(reasons: List<ScanFailureReason>) {
+private fun FailedCard(
+    reasons: List<ScanFailureReason>,
+    errorMessage: String? = null,
+) {
     ResultCard(spacing = 10) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(painterResource(R.drawable.ic_alert_triangle), contentDescription = null, tint = EcoGreenSecondary, modifier = Modifier.size(24.dp))
@@ -231,6 +246,9 @@ private fun FailedCard(reasons: List<ScanFailureReason>) {
                 Text(stringResource(reason.titleRes()), style = EcoTextStyles.FieldLabel, color = EcoTitle)
                 Text(stringResource(reason.bodyRes()), style = EcoTextStyles.Subtitle, color = EcoSubtitle)
             }
+        }
+        if (reasons.isEmpty() && !errorMessage.isNullOrBlank()) {
+            Text(errorMessage, style = EcoTextStyles.Subtitle, color = EcoSubtitle)
         }
         Text(stringResource(R.string.recycler_result_failed_note), style = EcoTextStyles.FieldLabel, color = EcoSubtitle)
     }
