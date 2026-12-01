@@ -71,6 +71,9 @@ fun RecyclerPickupsScreen(
             Text(stringResource(R.string.recycler_pickups_subtitle), style = EcoTextStyles.Subtitle, color = EcoSubtitle)
         }
         StatusTabs(selected = state.selectedTab, onSelected = actions.onTabSelected)
+        state.errorMessage?.let { message ->
+            Text(text = message, style = EcoTextStyles.FieldLabel, color = EcoError, modifier = Modifier.fillMaxWidth())
+        }
         when {
             state.isLoading -> Box(
                 Modifier

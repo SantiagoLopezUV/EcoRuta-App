@@ -34,13 +34,11 @@ import com.ecoruta.app.features.circular_economy.presentation.assigned_route.Rec
 import com.ecoruta.app.features.circular_economy.presentation.assigned_route.SampleAssignedRoute
 import com.ecoruta.app.features.circular_economy.presentation.deliveries_map.RecyclerDeliveriesActions
 import com.ecoruta.app.features.circular_economy.presentation.deliveries_map.RecyclerDeliveriesMapScreen
-import com.ecoruta.app.features.circular_economy.presentation.deliveries_map.RecyclerDeliveriesUiState
+import com.ecoruta.app.features.circular_economy.presentation.deliveries_map.RecyclerDeliveriesViewModel
 import com.ecoruta.app.features.circular_economy.presentation.deliveries_map.RecyclerDelivery
-import com.ecoruta.app.features.circular_economy.presentation.deliveries_map.SampleRecyclerDeliveries
 import com.ecoruta.app.features.circular_economy.presentation.my_pickups.RecyclerPickupsActions
 import com.ecoruta.app.features.circular_economy.presentation.my_pickups.RecyclerPickupsScreen
-import com.ecoruta.app.features.circular_economy.presentation.my_pickups.RecyclerPickupsUiState
-import com.ecoruta.app.features.circular_economy.presentation.my_pickups.SampleRecyclerPickups
+import com.ecoruta.app.features.circular_economy.presentation.my_pickups.RecyclerPickupsViewModel
 import com.ecoruta.app.features.circular_economy.presentation.scanner.ConfirmVolumeScreen
 import com.ecoruta.app.features.circular_economy.presentation.scanner.RecyclerScanResultScreen
 import com.ecoruta.app.features.circular_economy.presentation.scanner.RecyclerScannerScreen
@@ -66,26 +64,53 @@ fun NavGraphBuilder.recyclerGraph(navController: NavHostController) {
     val tabs = recyclerTabs(isCompanyLinked)
     val tabClick: (RecyclerTab) -> Unit = { tab -> navController.navigateToRecyclerTab(tab, isCompanyLinked) }
     // Entrega tomada en el mapa o recogida seleccionada para el flujo de escaneo
-    var activeDelivery by mutableStateOf<RecyclerDelivery?>(SampleRecyclerDeliveries.first())
+    var activeDelivery by mutableStateOf<RecyclerDelivery?>(null)
     var activePickupId by mutableStateOf<String?>(null)
 
     composable(EcoRutaDestination.DELIVERY_MAP) {
-        var state by remember { mutableStateOf(RecyclerDeliveriesUiState(deliveries = SampleRecyclerDeliveries)) }
+        val viewModel: RecyclerDeliveriesViewModel = hiltViewModel()
+        val state by viewModel.state.collectAsStateWithLifecycle()
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+
+        LaunchedEffect(Unit) {
+            val coordinates = context.getCurrentCoordinates()
+            if (coordinates != null) {
+                viewModel.onLocationUpdated(coordinates.first, coordinates.second)
+            } else {
+                viewModel.loadDeliveries()
+            }
+        }
+
+        LaunchedEffect(state.takenPickup) {
+            val pickup = state.takenPickup ?: return@LaunchedEffect
+            activeDelivery = state.takenDelivery
+            activePickupId = pickup.id
+            viewModel.onTakenPickupConsumed()
+            tabClick(RecyclerTab.SCANNER)
+        }
+
         RecyclerDeliveriesMapScreen(
             state = state,
             tabs = tabs,
             actions = RecyclerDeliveriesActions(
-                onMaterialFilterChange = { state = state.copy(materialFilter = it, selectedId = null) },
-                onStatusFilterChange = { state = state.copy(statusFilter = it, selectedId = null) },
-                onDeliverySelected = { state = state.copy(selectedId = it) },
-                onExpandList = { state = state.copy(isListExpanded = true) },
-                onCollapseList = { state = state.copy(isListExpanded = false) },
-                onMyPickupsClick = { navController.navigate(EcoRutaDestination.RECYCLER_PICKUPS) { launchSingleTop = true } },
-                onTakeDelivery = { delivery ->
-                    activeDelivery = delivery
-                    activePickupId = delivery.id
-                    tabClick(RecyclerTab.SCANNER)
+                onMaterialFilterChange = viewModel::onMaterialFilterChange,
+                onStatusFilterChange = viewModel::onStatusFilterChange,
+                onDeliverySelected = viewModel::onDeliverySelected,
+                onExpandList = viewModel::onExpandList,
+                onCollapseList = viewModel::onCollapseList,
+                onMyLocationClick = {
+                    scope.launch {
+                        val coordinates = context.getCurrentCoordinates()
+                        if (coordinates != null) {
+                            viewModel.onLocationUpdated(coordinates.first, coordinates.second)
+                        } else {
+                            viewModel.loadDeliveries()
+                        }
+                    }
                 },
+                onMyPickupsClick = { navController.navigate(EcoRutaDestination.RECYCLER_PICKUPS) { launchSingleTop = true } },
+                onTakeDelivery = viewModel::takeDelivery,
                 onTabClick = tabClick,
             ),
         )
@@ -208,16 +233,27 @@ fun NavGraphBuilder.recyclerGraph(navController: NavHostController) {
     }
 
     composable(EcoRutaDestination.RECYCLER_PICKUPS) {
-        // Arranca con recogidas de ejemplo y confirmar solo cierra el diálogo hasta que exista el ViewModel
-        var state by remember { mutableStateOf(RecyclerPickupsUiState(pickups = SampleRecyclerPickups)) }
+        val viewModel: RecyclerPickupsViewModel = hiltViewModel()
+        val state by viewModel.state.collectAsStateWithLifecycle()
+        val context = LocalContext.current
+
+        LaunchedEffect(Unit) {
+            val coordinates = context.getCurrentCoordinates()
+            if (coordinates != null) {
+                viewModel.onLocationUpdated(coordinates.first, coordinates.second)
+            } else {
+                viewModel.loadPickups()
+            }
+        }
+
         RecyclerPickupsScreen(
             state = state,
             tabs = tabs,
             actions = RecyclerPickupsActions(
-                onTabSelected = { state = state.copy(selectedTab = it) },
-                onCancelClick = { state = state.copy(pickupToCancelId = it) },
-                onConfirmCancel = { state = state.copy(pickupToCancelId = null) },
-                onDismissCancel = { state = state.copy(pickupToCancelId = null) },
+                onTabSelected = viewModel::onTabSelected,
+                onCancelClick = viewModel::onCancelClick,
+                onConfirmCancel = viewModel::onConfirmCancel,
+                onDismissCancel = viewModel::onDismissCancel,
                 onScanQrClick = { pickupId ->
                     activePickupId = pickupId
                     tabClick(RecyclerTab.SCANNER)
