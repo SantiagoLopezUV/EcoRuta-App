@@ -3,13 +3,17 @@ package com.ecoruta.app.features.circular_economy.presentation.navigation
 // Subgrafo de navegación para economía circular, reciclaje y entregas con QR
 // Conecta la publicación de materiales, detalle, código de entrega y vista sin sesión
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -20,7 +24,10 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.ecoruta.app.R
+import com.ecoruta.app.core.common.utils.getCurrentCoordinates
+import com.ecoruta.app.core.common.utils.hasLocationPermission
 import com.ecoruta.app.core.navigation.EcoRutaDestination
+import kotlinx.coroutines.launch
 import com.ecoruta.app.core.navigation.navigateToCitizenTab
 import com.ecoruta.app.core.navigation.navigateToPublicTab
 import com.ecoruta.app.core.ui.components.GuestServiceActions
@@ -58,6 +65,10 @@ fun NavGraphBuilder.circularEconomyGraph(
         val viewModel: ListingsViewModel = hiltViewModel()
         val state by viewModel.homeState.collectAsStateWithLifecycle()
 
+        LaunchedEffect(Unit) {
+            viewModel.loadListings()
+        }
+
         RecyclingHomeScreen(
             state = state,
             actions = RecyclingHomeActions(
@@ -80,6 +91,33 @@ fun NavGraphBuilder.circularEconomyGraph(
         }
         val viewModel: ListingsViewModel = hiltViewModel(parentEntry)
         val state by viewModel.publishState.collectAsStateWithLifecycle()
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+
+        // Solicita ubicación precisa al ciudadano para guardar el punto real de entrega, geocerca <100mt
+        val locationPermissionLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestMultiplePermissions(),
+        ) { grants ->
+            if (grants.values.any { it }) {
+                scope.launch {
+                    context.getCurrentCoordinates()?.let { (lat, lng) ->
+                        viewModel.onLocationUpdated(lat, lng)
+                    }
+                }
+            }
+        }
+
+        LaunchedEffect(Unit) {
+            if (context.hasLocationPermission()) {
+                context.getCurrentCoordinates()?.let { (lat, lng) ->
+                    viewModel.onLocationUpdated(lat, lng)
+                }
+            } else {
+                locationPermissionLauncher.launch(
+                    arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                )
+            }
+        }
 
         PublishMaterialScreen(
             state = state,
@@ -92,9 +130,16 @@ fun NavGraphBuilder.circularEconomyGraph(
                 onPhotoSelected = viewModel::onPhotoSelected,
                 onPhotoRemoved = viewModel::onPhotoRemoved,
                 onPublish = {
-                    viewModel.publish(
-                        onSuccess = { navController.popBackStack() },
-                    )
+                    scope.launch {
+                        if (state.latitude == null || state.longitude == null) {
+                            context.getCurrentCoordinates()?.let { (lat, lng) ->
+                                viewModel.onLocationUpdated(lat, lng)
+                            }
+                        }
+                        viewModel.publish(
+                            onSuccess = { navController.popBackStack() },
+                        )
+                    }
                 },
             ),
         )

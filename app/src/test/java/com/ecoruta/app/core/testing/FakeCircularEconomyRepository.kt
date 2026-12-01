@@ -5,7 +5,10 @@ package com.ecoruta.app.core.testing
 
 import com.ecoruta.app.features.circular_economy.domain.model.DeliveryConfirmation
 import com.ecoruta.app.features.circular_economy.domain.model.DeliveryToken
+import com.ecoruta.app.features.circular_economy.domain.model.ListingStatus
+import com.ecoruta.app.features.circular_economy.domain.model.PickupStatus
 import com.ecoruta.app.features.circular_economy.domain.model.RecyclableListing
+import com.ecoruta.app.features.circular_economy.domain.model.RecyclerPickup
 import com.ecoruta.app.features.circular_economy.domain.repository.CircularEconomyRepository
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -18,10 +21,15 @@ class FakeCircularEconomyRepository : CircularEconomyRepository {
     var error: Throwable? = null
     var deliveryError: Throwable? = null
     var validationError: Throwable? = null
+    var availableListingsError: Throwable? = null
+    var takeDeliveryError: Throwable? = null
+    var pickupsError: Throwable? = null
+    var cancelPickupError: Throwable? = null
     var expectedQrCode: String? = null
     var qrExpired: Boolean = false
     var pickupLocation: Pair<Double, Double>? = null
     val completedPickupIds = mutableSetOf<String>()
+    val pickups = mutableListOf<RecyclerPickup>()
 
     var nextToken = DeliveryToken(
         token = "ECO-TEST-0001",
@@ -174,5 +182,71 @@ class FakeCircularEconomyRepository : CircularEconomyRepository {
         val a = sin(dLat / 2).pow(2) +
             cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).pow(2)
         return 2 * earthRadiusMeters * atan2(sqrt(a), sqrt(1 - a))
+    }
+
+    // Retorna las publicaciones disponibles para ser reclamadas por un reciclador
+    override suspend fun getAvailableListings(): Result<List<RecyclableListing>> {
+        (availableListingsError ?: error)?.let { return Result.failure(it) }
+        return Result.success(listings.filter { it.status == "disponible" })
+    }
+
+    // Simula la reserva 1:1 de una publicación disponible; rechaza si ya fue reservada
+    override suspend fun takeDelivery(listingId: String): Result<RecyclerPickup> {
+        (takeDeliveryError ?: error)?.let { return Result.failure(it) }
+        val index = listings.indexOfFirst { it.id == listingId }
+        if (index == -1) return Result.failure(NoSuchElementException("La publicación de material no existe."))
+        val listing = listings[index]
+        if (listing.status != "disponible") {
+            return Result.failure(
+                IllegalStateException("Esta publicación ya no se encuentra disponible (estado actual: ${listing.status}).")
+            )
+        }
+        listings[index] = listing.copy(status = "reservado")
+        val now = System.currentTimeMillis()
+        val pickup = RecyclerPickup(
+            id = "PKP-${pickups.size + 1}",
+            listingId = listing.id,
+            materialType = listing.material,
+            quantityCategory = listing.volume,
+            status = PickupStatus.PENDIENTE,
+            listingStatus = ListingStatus.RESERVADO,
+            createdAtMillis = now,
+            updatedAtMillis = now,
+            address = listing.address,
+            neighborhood = listing.neighborhood,
+            latitude = listing.latitude,
+            longitude = listing.longitude,
+        )
+        pickups.add(0, pickup)
+        return Result.success(pickup)
+    }
+
+    // Retorna las recogidas del reciclador en memoria
+    override suspend fun getMyPickups(): Result<List<RecyclerPickup>> {
+        (pickupsError ?: error)?.let { return Result.failure(it) }
+        return Result.success(pickups.toList())
+    }
+
+    // Cancela una recogida pendiente y devuelve la publicación asociada a disponible
+    override suspend fun cancelPickup(pickupId: String): Result<Unit> {
+        (cancelPickupError ?: error)?.let { return Result.failure(it) }
+        val index = pickups.indexOfFirst { it.id == pickupId }
+        if (index == -1) return Result.failure(NoSuchElementException("La orden de recolección no existe."))
+        val pickup = pickups[index]
+        if (pickup.status != PickupStatus.PENDIENTE) {
+            return Result.failure(IllegalStateException("Solo se pueden cancelar recolecciones en estado pendiente."))
+        }
+        val now = System.currentTimeMillis()
+        pickups[index] = pickup.copy(
+            status = PickupStatus.CANCELADO,
+            listingStatus = ListingStatus.DISPONIBLE,
+            updatedAtMillis = now,
+            cancelledAtMillis = now,
+        )
+        val listingIndex = listings.indexOfFirst { it.id == pickup.listingId }
+        if (listingIndex != -1) {
+            listings[listingIndex] = listings[listingIndex].copy(status = "disponible")
+        }
+        return Result.success(Unit)
     }
 }

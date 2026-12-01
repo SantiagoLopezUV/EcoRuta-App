@@ -25,6 +25,7 @@ data class RecyclerPickupsUiState(
     val isLoading: Boolean = false,
     val pickupToCancelId: String? = null,
     val isCancelling: Boolean = false,
+    val errorMessage: String? = null,
 ) {
     // Recogidas que pertenecen a la pestaña de estado elegida
     val visiblePickups: List<RecyclerPickupItem>

@@ -34,6 +34,7 @@ import com.ecoruta.app.R
 import com.ecoruta.app.core.ui.components.EcoErrorMessage
 import com.ecoruta.app.core.ui.components.EcoInfoHint
 import com.ecoruta.app.core.ui.components.EcoPrimaryButton
+import com.ecoruta.app.core.ui.components.EcoQrCode
 import com.ecoruta.app.core.ui.components.EcoSampleQrCode
 import com.ecoruta.app.core.ui.components.EcoStatusChip
 import com.ecoruta.app.core.ui.components.EcoTextLink
@@ -124,13 +125,16 @@ private fun CodeCard(code: DeliveryCode, isSample: Boolean, onRenew: () -> Unit)
             if (isSample) {
                 EcoSampleQrCode(seed = code.token, faded = expired)
             } else {
-                Text(
-                    code.token,
-                    style = EcoTextStyles.Numbers.copy(fontFamily = FontFamily.Monospace, fontSize = 22.sp),
-                    color = if (expired) EcoSubtitle else EcoTitle,
-                    textAlign = TextAlign.Center,
-                )
+                EcoQrCode(content = code.token, faded = expired)
             }
+        }
+        if (!isSample) {
+            Text(
+                code.token,
+                style = EcoTextStyles.FieldLabel.copy(fontFamily = FontFamily.Monospace, fontSize = 14.sp),
+                color = if (expired) EcoSubtitle else EcoTitle,
+                textAlign = TextAlign.Center,
+            )
         }
         if (isSample) EcoStatusChip(stringResource(R.string.recycling_qr_sample_label), EcoTitle, EcoWhite)
         if (expired) {
