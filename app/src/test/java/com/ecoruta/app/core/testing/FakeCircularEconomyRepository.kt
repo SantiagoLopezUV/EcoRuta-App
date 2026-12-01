@@ -3,14 +3,25 @@ package com.ecoruta.app.core.testing
 // Repositorio de economía circular en memoria para pruebas unitarias sin red ni base de datos
 // Permite simular publicaciones de reciclaje, consulta individual y emisión de tokens QR
 
+import com.ecoruta.app.features.circular_economy.domain.model.DeliveryConfirmation
 import com.ecoruta.app.features.circular_economy.domain.model.DeliveryToken
 import com.ecoruta.app.features.circular_economy.domain.model.RecyclableListing
 import com.ecoruta.app.features.circular_economy.domain.repository.CircularEconomyRepository
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 class FakeCircularEconomyRepository : CircularEconomyRepository {
 
     var error: Throwable? = null
     var deliveryError: Throwable? = null
+    var validationError: Throwable? = null
+    var expectedQrCode: String? = null
+    var qrExpired: Boolean = false
+    var pickupLocation: Pair<Double, Double>? = null
+    val completedPickupIds = mutableSetOf<String>()
 
     var nextToken = DeliveryToken(
         token = "ECO-TEST-0001",
@@ -109,4 +120,59 @@ class FakeCircularEconomyRepository : CircularEconomyRepository {
     // Retorna el token de entrega simulado para la publicación
     override suspend fun requestDeliveryCode(listingId: String): Result<DeliveryToken> =
         deliveryError?.let { Result.failure(it) } ?: Result.success(nextToken)
+
+    // Simula la validación presencial con QR, geocerca (< 100 m) y multiplicador de volumen
+    override suspend fun validatePickup(
+        pickupId: String,
+        scannedQr: String,
+        latitude: Double,
+        longitude: Double,
+        confirmedVolumeCategory: String,
+    ): Result<DeliveryConfirmation> {
+        validationError?.let { return Result.failure(it) }
+        if (pickupId.isBlank() || scannedQr.isBlank()) {
+            return Result.failure(IllegalArgumentException("Datos de validación incompletos."))
+        }
+        if (pickupId in completedPickupIds) {
+            return Result.failure(IllegalStateException("Esta entrega ya fue procesada o cancelada."))
+        }
+        if (expectedQrCode != null && scannedQr != expectedQrCode) {
+            return Result.failure(IllegalArgumentException("El código QR escaneado es inválido."))
+        }
+        if (qrExpired) {
+            return Result.failure(IllegalStateException("El código QR ha expirado."))
+        }
+        pickupLocation?.let { (targetLat, targetLng) ->
+            if (haversineMeters(targetLat, targetLng, latitude, longitude) > 100.0) {
+                return Result.failure(
+                    IllegalStateException("Ubicación no verificada: Debe estar a menos de 100m de la entrega.")
+                )
+            }
+        }
+
+        val multiplier = when (confirmedVolumeCategory.trim().lowercase().replace(' ', '_')) {
+            "alto", "sack", "voluminoso", "bulky" -> 3
+            "medio", "large_bag", "bolsa_grande" -> 2
+            else -> 1
+        }
+        completedPickupIds.add(pickupId)
+
+        return Result.success(
+            DeliveryConfirmation(
+                success = true,
+                pointsAwarded = 10 * multiplier,
+                message = "Entrega validada y EcoPuntos acreditados exitosamente.",
+            )
+        )
+    }
+
+    // Calcula la distancia en metros entre dos coordenadas geográficas
+    private fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val earthRadiusMeters = 6_371_000.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = sin(dLat / 2).pow(2) +
+            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).pow(2)
+        return 2 * earthRadiusMeters * atan2(sqrt(a), sqrt(1 - a))
+    }
 }

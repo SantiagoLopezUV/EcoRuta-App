@@ -5,8 +5,13 @@ package com.ecoruta.app.features.circular_economy.data.repository
 
 import com.ecoruta.app.features.circular_economy.data.remote.dto.ListingCreateDto
 import com.ecoruta.app.features.circular_economy.data.remote.dto.ListingDto
+import com.ecoruta.app.features.circular_economy.data.remote.dto.PickupConfirmationDto
 import com.ecoruta.app.features.circular_economy.data.remote.dto.PickupQrDto
+import com.ecoruta.app.features.circular_economy.data.remote.dto.PickupValidationRequestDto
+import com.ecoruta.app.features.circular_economy.data.remote.dto.normalizeVolumeCategory
 import com.ecoruta.app.features.circular_economy.data.remote.dto.toDomain
+import com.ecoruta.app.features.circular_economy.data.remote.dto.toJsonObject
+import com.ecoruta.app.features.circular_economy.domain.model.DeliveryConfirmation
 import com.ecoruta.app.features.circular_economy.domain.model.DeliveryToken
 import com.ecoruta.app.features.circular_economy.domain.model.RecyclableListing
 import com.ecoruta.app.features.circular_economy.domain.repository.CircularEconomyRepository
@@ -14,6 +19,7 @@ import com.ecoruta.app.features.reports.data.remote.dto.formatPostgisPoint
 import io.github.jan.supabase.auth.Auth
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.postgrest.query.Order
+import java.util.UUID
 import javax.inject.Inject
 
 class CircularEconomyRepositoryImpl @Inject constructor(
@@ -116,5 +122,51 @@ class CircularEconomyRepositoryImpl @Inject constructor(
             .firstOrNull() ?: error("No se encontró una orden de recolección activa para la publicación solicitada")
 
         pickup.toDomain()
+    }
+
+    // Ejecuta el RPC atómico para validar QR, geocerca <100mt y acreditar EcoPuntos
+    override suspend fun validatePickup(
+        pickupId: String,
+        scannedQr: String,
+        latitude: Double,
+        longitude: Double,
+        confirmedVolumeCategory: String,
+    ): Result<DeliveryConfirmation> = runCatching {
+        auth.currentUserOrNull()?.id
+            ?: error("No existe una sesión activa para validar la entrega")
+
+        val cleanQr = scannedQr.trim()
+        require(cleanQr.isNotEmpty()) { "El código QR escaneado es obligatorio" }
+
+        val resolvedPickupId = resolvePickupUuid(pickupId.trim(), cleanQr)
+
+        val request = PickupValidationRequestDto(
+            pickupId = resolvedPickupId,
+            scannedQr = cleanQr,
+            recyclerLat = latitude,
+            recyclerLng = longitude,
+            confirmedVolumeCategory = normalizeVolumeCategory(confirmedVolumeCategory),
+        )
+
+        postgrest.rpc(
+            function = "validate_and_credit_pickup",
+            parameters = request.toJsonObject(),
+        ).decodeAs<PickupConfirmationDto>().toDomain()
+    }
+
+    // Usa el UUID recibido o resuelve la orden del reciclador autenticado a partir del código QR
+    private suspend fun resolvePickupUuid(pickupId: String, qrCode: String): String {
+        if (runCatching { UUID.fromString(pickupId) }.isSuccess) return pickupId
+
+        val pickup = postgrest.from("recycler_pickups")
+            .select {
+                filter { eq("qr_code", qrCode) }
+                limit(1)
+            }
+            .decodeList<PickupQrDto>()
+            .firstOrNull()
+            ?: error("El código QR escaneado es inválido.")
+
+        return pickup.id ?: error("La orden de recolección no existe.")
     }
 }
