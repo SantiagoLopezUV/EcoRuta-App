@@ -30,6 +30,7 @@ playServicesLocation = "21.3.0"
 # Camera `Reports` and ML Kit `QR Scanner`
 camerax = "1.4.0"
 barcodeScanning = "17.3.0"
+zxingCore = "3.5.3"
 
 # Local persistence `Room` and background tasks `WorkManager`
 room = "2.7.2"
@@ -89,6 +90,7 @@ androidx-camera-camera2 = { group = "androidx.camera", name = "camera-camera2", 
 androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", version.ref = "camerax" }
 androidx-camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camerax" }
 mlkit-barcode-scanning = { group = "com.google.mlkit", name = "barcode-scanning", version.ref = "barcodeScanning" }
+zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxingCore" }
 
 # Room local database
 androidx-room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "room" }
