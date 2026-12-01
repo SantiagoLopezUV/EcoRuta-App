@@ -3,6 +3,7 @@ package com.ecoruta.app.features.circular_economy.domain.repository
 // Contrato de dominio para operaciones de reciclaje y bolsa comunitaria
 // Declaración abstracta para publicar, reclamar 1:1 y validar entrega presencial
 
+import com.ecoruta.app.features.circular_economy.domain.model.DeliveryConfirmation
 import com.ecoruta.app.features.circular_economy.domain.model.DeliveryToken
 import com.ecoruta.app.features.circular_economy.domain.model.RecyclableListing
 
@@ -31,4 +32,13 @@ interface CircularEconomyRepository {
     
     // Genera un token de entrega de un solo uso válido por 5 minutos para la publicación indicada
     suspend fun requestDeliveryCode(listingId: String): Result<DeliveryToken>
+
+    // Valida la entrega presencial mediante QR escaneado, posición GPS < 100mt y volumen confirmado
+    suspend fun validatePickup(
+        pickupId: String,
+        scannedQr: String,
+        latitude: Double,
+        longitude: Double,
+        confirmedVolumeCategory: String,
+    ): Result<DeliveryConfirmation>
 }

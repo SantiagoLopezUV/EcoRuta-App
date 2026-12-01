@@ -8,3 +8,10 @@ data class DeliveryToken(
     val token: String,
     val expiresAtMillis: Long,
 )
+
+// Resultado de la validación presencial de entrega con QR y geolocalización
+data class DeliveryConfirmation(
+    val success: Boolean,
+    val pointsAwarded: Int,
+    val message: String,
+)

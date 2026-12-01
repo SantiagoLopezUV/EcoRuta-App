@@ -34,6 +34,7 @@ class DeliveryQrViewModel @Inject constructor(
     val state: StateFlow<DeliveryCodeUiState> = _state.asStateFlow()
 
     private var refreshJob: Job? = null
+    private var hasRetriedExpired = false
 
     init {
         loadQrCode()
@@ -41,6 +42,11 @@ class DeliveryQrViewModel @Inject constructor(
 
     // Carga la publicación y el token de entrega en paralelo; programa la renovación automática al expirar
     fun loadQrCode() {
+        hasRetriedExpired = false
+        fetchQrCode()
+    }
+
+    private fun fetchQrCode() {
         refreshJob?.cancel()
         _state.value = DeliveryCodeUiState(isLoading = true)
         viewModelScope.launch {
@@ -68,12 +74,19 @@ class DeliveryQrViewModel @Inject constructor(
         }
     }
 
-    // Espera hasta que el token expire y lanza una nueva solicitud automáticamente
+    // Espera hasta que el token expire y lanza una nueva solicitud evitando bucles con tokens vencidos
     private fun scheduleRefresh(token: DeliveryToken) {
+        val remainingMs = token.expiresAtMillis - System.currentTimeMillis()
+        if (remainingMs <= 0L) {
+            if (hasRetriedExpired) return
+            hasRetriedExpired = true
+        } else {
+            hasRetriedExpired = false
+        }
+
         refreshJob = viewModelScope.launch {
-            val delayMs = (token.expiresAtMillis - System.currentTimeMillis()).coerceAtLeast(0)
-            delay(delayMs)
-            loadQrCode()
+            delay(remainingMs.coerceAtLeast(0L))
+            fetchQrCode()
         }
     }
 

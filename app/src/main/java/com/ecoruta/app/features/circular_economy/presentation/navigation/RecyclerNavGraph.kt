@@ -7,12 +7,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import com.ecoruta.app.R
+import com.ecoruta.app.core.common.utils.getCurrentCoordinates
+import com.ecoruta.app.core.common.utils.hasLocationPermission
+import com.ecoruta.app.core.common.utils.isLocationEnabled
 import com.ecoruta.app.core.navigation.EcoRutaDestination
 import com.ecoruta.app.core.navigation.goToPublicHomeAfterSignOut
 import com.ecoruta.app.core.navigation.rememberCameraPermissionGate
@@ -20,6 +27,7 @@ import com.ecoruta.app.core.navigation.rememberRouteLocationGate
 import com.ecoruta.app.core.navigation.components.RecyclerTab
 import com.ecoruta.app.core.navigation.components.recyclerTabs
 import com.ecoruta.app.core.ui.components.EcoSystemStateScreen
+import com.ecoruta.app.core.ui.components.RouteLocationStatus
 import com.ecoruta.app.core.ui.components.rememberPdfPicker
 import com.ecoruta.app.features.circular_economy.presentation.assigned_route.AssignedRouteActions
 import com.ecoruta.app.features.circular_economy.presentation.assigned_route.RecyclerAssignedRouteScreen
@@ -34,10 +42,10 @@ import com.ecoruta.app.features.circular_economy.presentation.my_pickups.Recycle
 import com.ecoruta.app.features.circular_economy.presentation.my_pickups.RecyclerPickupsUiState
 import com.ecoruta.app.features.circular_economy.presentation.my_pickups.SampleRecyclerPickups
 import com.ecoruta.app.features.circular_economy.presentation.scanner.ConfirmVolumeScreen
-import com.ecoruta.app.features.circular_economy.presentation.scanner.DeliveredVolume
 import com.ecoruta.app.features.circular_economy.presentation.scanner.RecyclerScanResultScreen
 import com.ecoruta.app.features.circular_economy.presentation.scanner.RecyclerScannerScreen
-import com.ecoruta.app.features.circular_economy.presentation.scanner.RecyclerScannerUiState
+import com.ecoruta.app.features.circular_economy.presentation.scanner.RecyclerScannerViewModel
+import kotlinx.coroutines.launch
 import com.ecoruta.app.features.profile.presentation.RecyclerChangeProfileScreen
 import com.ecoruta.app.features.profile.presentation.RecyclerEditProfileActions
 import com.ecoruta.app.features.profile.presentation.RecyclerEditProfileScreen
@@ -57,10 +65,9 @@ fun NavGraphBuilder.recyclerGraph(navController: NavHostController) {
     val isCompanyLinked = SampleRecyclerDetails.modality == RecyclerModality.COMPANY_LINKED
     val tabs = recyclerTabs(isCompanyLinked)
     val tabClick: (RecyclerTab) -> Unit = { tab -> navController.navigateToRecyclerTab(tab, isCompanyLinked) }
-    // Entrega tomada en el mapa y volumen elegido, compartidos por las pantallas del escaneo
+    // Entrega tomada en el mapa o recogida seleccionada para el flujo de escaneo
     var activeDelivery by mutableStateOf<RecyclerDelivery?>(SampleRecyclerDeliveries.first())
-    var deliveredVolume by mutableStateOf(DeliveredVolume.LARGE_BAG)
-    var scannedCode by mutableStateOf<String?>(null)
+    var activePickupId by mutableStateOf<String?>(null)
 
     composable(EcoRutaDestination.DELIVERY_MAP) {
         var state by remember { mutableStateOf(RecyclerDeliveriesUiState(deliveries = SampleRecyclerDeliveries)) }
@@ -76,6 +83,7 @@ fun NavGraphBuilder.recyclerGraph(navController: NavHostController) {
                 onMyPickupsClick = { navController.navigate(EcoRutaDestination.RECYCLER_PICKUPS) { launchSingleTop = true } },
                 onTakeDelivery = { delivery ->
                     activeDelivery = delivery
+                    activePickupId = delivery.id
                     tabClick(RecyclerTab.SCANNER)
                 },
                 onTabClick = tabClick,
@@ -84,6 +92,13 @@ fun NavGraphBuilder.recyclerGraph(navController: NavHostController) {
     }
 
     composable(EcoRutaDestination.RECYCLER_SCANNER) { entry ->
+        val scannerViewModel: RecyclerScannerViewModel = hiltViewModel(entry)
+        val scannerState by scannerViewModel.state.collectAsStateWithLifecycle()
+
+        LaunchedEffect(activeDelivery, activePickupId) {
+            scannerViewModel.onDeliverySelected(activeDelivery, activePickupId)
+        }
+
         // Sin permiso de cámara se explica su uso antes de pedirlo y al volver atrás queda el aviso en el visor
         val cameraGate = rememberCameraPermissionGate(entry.lifecycle)
         if (cameraGate.showRationale) {
@@ -100,14 +115,13 @@ fun NavGraphBuilder.recyclerGraph(navController: NavHostController) {
             return@composable
         }
         RecyclerScannerScreen(
-            state = RecyclerScannerUiState(
-                delivery = activeDelivery,
+            state = scannerState.copy(
                 hasCameraPermission = cameraGate.hasPermission,
                 isCameraPermanentlyDenied = cameraGate.isPermanentlyDenied,
             ),
             // Al leer un código QR con la cámara se continúa con la confirmación del volumen
             onQrDetected = { code ->
-                scannedCode = code
+                scannerViewModel.onQrScanned(code)
                 navController.navigate(EcoRutaDestination.RECYCLER_CONFIRM_VOLUME) { launchSingleTop = true }
             },
             onRequestCamera = cameraGate.onRequest,
@@ -117,14 +131,54 @@ fun NavGraphBuilder.recyclerGraph(navController: NavHostController) {
         )
     }
 
-    composable(EcoRutaDestination.RECYCLER_CONFIRM_VOLUME) {
-        ConfirmVolumeScreen(
-            state = RecyclerScannerUiState(delivery = activeDelivery, scannedCode = scannedCode, selectedVolume = deliveredVolume),
-            onVolumeSelected = { deliveredVolume = it },
-            onConfirm = {
+    composable(EcoRutaDestination.RECYCLER_CONFIRM_VOLUME) { entry ->
+        val scannerEntry = remember(entry) {
+            runCatching { navController.getBackStackEntry(EcoRutaDestination.RECYCLER_SCANNER) }.getOrNull()
+        }
+        val scannerViewModel: RecyclerScannerViewModel =
+            if (scannerEntry != null) hiltViewModel(scannerEntry) else hiltViewModel()
+        val scannerState by scannerViewModel.state.collectAsStateWithLifecycle()
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+
+        // Captura el GPS real y ejecuta la validación en el repositorio al tener permiso y GPS activos
+        val locationGate = rememberRouteLocationGate(entry.lifecycle) {
+            scope.launch {
+                val coordinates = context.getCurrentCoordinates()
+                if (coordinates != null) {
+                    scannerViewModel.confirmDelivery(coordinates.first, coordinates.second)
+                } else {
+                    scannerViewModel.onLocationUnavailable()
+                }
+            }
+        }
+
+        LaunchedEffect(locationGate.status) {
+            when (locationGate.status) {
+                RouteLocationStatus.GPS_DISABLED -> locationGate.onEnableLocation()
+                RouteLocationStatus.PERMISSION_DENIED -> scannerViewModel.onLocationUnavailable()
+                RouteLocationStatus.OK -> Unit
+            }
+        }
+
+        LaunchedEffect(scannerState.validationCompleted) {
+            if (scannerState.validationCompleted) {
+                scannerViewModel.onResultNavigated()
                 navController.navigate(EcoRutaDestination.RECYCLER_SCAN_RESULT) {
                     popUpTo(EcoRutaDestination.RECYCLER_SCANNER)
                     launchSingleTop = true
+                }
+            }
+        }
+
+        ConfirmVolumeScreen(
+            state = scannerState,
+            onVolumeSelected = scannerViewModel::onVolumeSelected,
+            onConfirm = {
+                if (context.hasLocationPermission() && !context.isLocationEnabled()) {
+                    locationGate.onEnableLocation()
+                } else {
+                    locationGate.onStart()
                 }
             },
             onBack = { navController.popBackStack() },
@@ -133,10 +187,20 @@ fun NavGraphBuilder.recyclerGraph(navController: NavHostController) {
         )
     }
 
-    composable(EcoRutaDestination.RECYCLER_SCAN_RESULT) {
+    composable(EcoRutaDestination.RECYCLER_SCAN_RESULT) { entry ->
+        val scannerEntry = remember(entry) {
+            runCatching { navController.getBackStackEntry(EcoRutaDestination.RECYCLER_SCANNER) }.getOrNull()
+        }
+        val scannerViewModel: RecyclerScannerViewModel =
+            if (scannerEntry != null) hiltViewModel(scannerEntry) else hiltViewModel()
+        val scannerState by scannerViewModel.state.collectAsStateWithLifecycle()
+
         RecyclerScanResultScreen(
-            state = RecyclerScannerUiState(delivery = activeDelivery, selectedVolume = deliveredVolume),
-            onBackToMap = { tabClick(RecyclerTab.MAP) },
+            state = scannerState,
+            onBackToMap = {
+                scannerViewModel.resetScan()
+                tabClick(RecyclerTab.MAP)
+            },
             onBack = { navController.popBackStack() },
             onTabClick = tabClick,
             tabs = tabs,
@@ -154,8 +218,10 @@ fun NavGraphBuilder.recyclerGraph(navController: NavHostController) {
                 onCancelClick = { state = state.copy(pickupToCancelId = it) },
                 onConfirmCancel = { state = state.copy(pickupToCancelId = null) },
                 onDismissCancel = { state = state.copy(pickupToCancelId = null) },
-                // El escáner todavía trabaja con la entrega tomada en el mapa, por eso aquí solo se abre
-                onScanQrClick = { tabClick(RecyclerTab.SCANNER) },
+                onScanQrClick = { pickupId ->
+                    activePickupId = pickupId
+                    tabClick(RecyclerTab.SCANNER)
+                },
                 onBack = { tabClick(RecyclerTab.MAP) },
                 onTabClick = tabClick,
             ),
