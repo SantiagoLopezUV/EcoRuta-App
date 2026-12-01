@@ -8,10 +8,13 @@ import com.ecoruta.app.features.circular_economy.data.remote.dto.ListingDto
 import com.ecoruta.app.features.circular_economy.data.remote.dto.PickupConfirmationDto
 import com.ecoruta.app.features.circular_economy.data.remote.dto.PickupQrDto
 import com.ecoruta.app.features.circular_economy.data.remote.dto.PickupValidationRequestDto
+import com.ecoruta.app.features.circular_economy.data.remote.dto.RecyclerPickupDto
 import com.ecoruta.app.features.circular_economy.data.remote.dto.normalizeVolumeCategory
 import com.ecoruta.app.features.circular_economy.data.remote.dto.toDomain
 import com.ecoruta.app.features.circular_economy.data.remote.dto.toJsonObject
 import com.ecoruta.app.features.circular_economy.domain.model.DeliveryToken
+import com.ecoruta.app.features.circular_economy.domain.model.ListingStatus
+import com.ecoruta.app.features.circular_economy.domain.model.PickupStatus
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonPrimitive
@@ -343,5 +346,70 @@ class CircularEconomyRepositoryTest {
         assertEquals(4.0847, json["p_recycler_lat"]?.jsonPrimitive?.double ?: 0.0, 0.0001)
         assertEquals(-76.1953, json["p_recycler_lng"]?.jsonPrimitive?.double ?: 0.0, 0.0001)
         assertEquals("alto", json["p_confirmed_volume_category"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun getAvailableListings_returnsOnlyDisponibleListings() = runTest {
+        val result = repository.getAvailableListings()
+
+        assertTrue(result.isSuccess)
+        val available = result.getOrNull().orEmpty()
+        assertEquals(1, available.size)
+        assertEquals("LST-03", available.first().id)
+    }
+
+    @Test
+    fun takeDelivery_firstRecyclerWins_secondAttemptFails() = runTest {
+        val first = repository.takeDelivery("LST-03")
+        val second = repository.takeDelivery("LST-03")
+
+        assertTrue(first.isSuccess)
+        assertEquals(PickupStatus.PENDIENTE, first.getOrNull()?.status)
+        assertEquals(ListingStatus.RESERVADO, first.getOrNull()?.listingStatus)
+        assertTrue(second.isFailure)
+    }
+
+    @Test
+    fun cancelPickup_restoresListingToDisponible() = runTest {
+        val pickup = repository.takeDelivery("LST-03").getOrThrow()
+
+        val cancelResult = repository.cancelPickup(pickup.id)
+        val availableAfter = repository.getAvailableListings().getOrThrow()
+
+        assertTrue(cancelResult.isSuccess)
+        assertTrue(availableAfter.any { it.id == "LST-03" })
+    }
+
+    @Test
+    fun recyclerPickupDto_toDomain_mapsEmbeddedListingFields() {
+        val dto = RecyclerPickupDto(
+            id = "pkp-uuid-1",
+            listingId = "lst-uuid-1",
+            status = "pendiente",
+            createdAt = "2026-11-30T10:00:00Z",
+            listing = ListingDto(
+                id = "lst-uuid-1",
+                ownerId = "owner-1",
+                materialType = "PET",
+                quantityCategory = "BOLSA_GRANDE",
+                location = "SRID=4326;POINT(-76.1953 4.0847)",
+                status = "reservado",
+                address = "Calle 25 #10-20",
+                neighborhood = "Centro",
+            ),
+        )
+
+        val domain = dto.toDomain()
+
+        assertEquals("pkp-uuid-1", domain.id)
+        assertEquals("lst-uuid-1", domain.listingId)
+        assertEquals("PET", domain.materialType)
+        assertEquals("BOLSA_GRANDE", domain.quantityCategory)
+        assertEquals(PickupStatus.PENDIENTE, domain.status)
+        assertEquals(ListingStatus.RESERVADO, domain.listingStatus)
+        assertEquals("Calle 25 #10-20", domain.address)
+        assertEquals("Centro", domain.neighborhood)
+        assertEquals(4.0847, domain.latitude ?: 0.0, 0.0001)
+        assertEquals(-76.1953, domain.longitude ?: 0.0, 0.0001)
     }
 }

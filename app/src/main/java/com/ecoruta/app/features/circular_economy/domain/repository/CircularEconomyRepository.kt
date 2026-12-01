@@ -6,6 +6,7 @@ package com.ecoruta.app.features.circular_economy.domain.repository
 import com.ecoruta.app.features.circular_economy.domain.model.DeliveryConfirmation
 import com.ecoruta.app.features.circular_economy.domain.model.DeliveryToken
 import com.ecoruta.app.features.circular_economy.domain.model.RecyclableListing
+import com.ecoruta.app.features.circular_economy.domain.model.RecyclerPickup
 
 interface CircularEconomyRepository {
     
@@ -41,4 +42,16 @@ interface CircularEconomyRepository {
         longitude: Double,
         confirmedVolumeCategory: String,
     ): Result<DeliveryConfirmation>
+
+    // Consulta las publicaciones disponibles para que un reciclador aprobado las tome
+    suspend fun getAvailableListings(): Result<List<RecyclableListing>>
+
+    // Reserva 1:1 una publicación disponible; el primer reciclador que la toma gana
+    suspend fun takeDelivery(listingId: String): Result<RecyclerPickup>
+
+    // Consulta las recogidas del reciclador autenticado con su publicación asociada
+    suspend fun getMyPickups(): Result<List<RecyclerPickup>>
+
+    // Cancela una recogida pendiente y devuelve la publicación a disponible
+    suspend fun cancelPickup(pickupId: String): Result<Unit>
 }
