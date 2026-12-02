@@ -15,7 +15,7 @@ coroutinesPlayServices = "1.10.2"
 
 
 # Dependency injection & navigation
-hilt = "2.55"
+hilt = "2.57.2"
 hiltNavigationCompose = "1.2.0"
 navigationCompose = "2.8.3"
 
