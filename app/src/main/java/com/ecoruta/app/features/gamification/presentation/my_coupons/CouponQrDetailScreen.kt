@@ -34,6 +34,7 @@ import com.ecoruta.app.core.navigation.components.CitizenTab
 import com.ecoruta.app.core.ui.components.EcoErrorMessage
 import com.ecoruta.app.core.ui.components.EcoInfoHint
 import com.ecoruta.app.core.ui.components.EcoPrimaryButton
+import com.ecoruta.app.core.ui.components.EcoQrCode
 import com.ecoruta.app.core.ui.components.EcoSampleQrCode
 import com.ecoruta.app.core.ui.components.EcoSecondaryButton
 import com.ecoruta.app.core.ui.components.EcoStatusChip
@@ -286,7 +287,9 @@ fun CouponCodeCard(redeemed: RedeemedCoupon, isSample: Boolean) {
                 .padding(14.dp)
                 .semantics { contentDescription = qrDescription },
             contentAlignment = Alignment.Center,
-        ) { EcoSampleQrCode(seed = redeemed.code) }
+        ) {
+            if (isSample) EcoSampleQrCode(seed = redeemed.code) else EcoQrCode(content = redeemed.code)
+        }
         if (isSample) {
             EcoStatusChip(stringResource(R.string.recycling_qr_sample_label), EcoTitle, EcoWhite)
         }

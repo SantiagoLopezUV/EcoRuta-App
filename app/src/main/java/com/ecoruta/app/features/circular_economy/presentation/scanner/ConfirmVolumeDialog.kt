@@ -61,7 +61,13 @@ fun ConfirmVolumeScreen(
         modifier = modifier,
         bottomActions = {
             Text(stringResource(R.string.recycler_volume_note), style = EcoTextStyles.Subtitle, color = EcoSubtitle, modifier = Modifier.fillMaxWidth())
-            EcoPrimaryButton(text = stringResource(R.string.recycler_volume_confirm), onClick = onConfirm, height = 56.dp)
+            EcoPrimaryButton(
+                text = stringResource(R.string.recycler_volume_confirm),
+                onClick = onConfirm,
+                enabled = !state.isSubmitting,
+                isLoading = state.isSubmitting,
+                height = 56.dp,
+            )
         },
     ) {
         ScreenTitle(

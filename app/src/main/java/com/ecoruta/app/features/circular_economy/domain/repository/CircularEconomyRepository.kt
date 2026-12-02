@@ -3,8 +3,10 @@ package com.ecoruta.app.features.circular_economy.domain.repository
 // Contrato de dominio para operaciones de reciclaje y bolsa comunitaria
 // Declaración abstracta para publicar, reclamar 1:1 y validar entrega presencial
 
+import com.ecoruta.app.features.circular_economy.domain.model.DeliveryConfirmation
 import com.ecoruta.app.features.circular_economy.domain.model.DeliveryToken
 import com.ecoruta.app.features.circular_economy.domain.model.RecyclableListing
+import com.ecoruta.app.features.circular_economy.domain.model.RecyclerPickup
 
 interface CircularEconomyRepository {
     
@@ -31,4 +33,25 @@ interface CircularEconomyRepository {
     
     // Genera un token de entrega de un solo uso válido por 5 minutos para la publicación indicada
     suspend fun requestDeliveryCode(listingId: String): Result<DeliveryToken>
+
+    // Valida la entrega presencial mediante QR escaneado, posición GPS < 100mt y volumen confirmado
+    suspend fun validatePickup(
+        pickupId: String,
+        scannedQr: String,
+        latitude: Double,
+        longitude: Double,
+        confirmedVolumeCategory: String,
+    ): Result<DeliveryConfirmation>
+
+    // Consulta las publicaciones disponibles para que un reciclador aprobado las tome
+    suspend fun getAvailableListings(): Result<List<RecyclableListing>>
+
+    // Reserva 1:1 una publicación disponible; el primer reciclador que la toma gana
+    suspend fun takeDelivery(listingId: String): Result<RecyclerPickup>
+
+    // Consulta las recogidas del reciclador autenticado con su publicación asociada
+    suspend fun getMyPickups(): Result<List<RecyclerPickup>>
+
+    // Cancela una recogida pendiente y devuelve la publicación a disponible
+    suspend fun cancelPickup(pickupId: String): Result<Unit>
 }

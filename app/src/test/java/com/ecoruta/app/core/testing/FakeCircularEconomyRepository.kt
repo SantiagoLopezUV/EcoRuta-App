@@ -3,14 +3,33 @@ package com.ecoruta.app.core.testing
 // Repositorio de economía circular en memoria para pruebas unitarias sin red ni base de datos
 // Permite simular publicaciones de reciclaje, consulta individual y emisión de tokens QR
 
+import com.ecoruta.app.features.circular_economy.domain.model.DeliveryConfirmation
 import com.ecoruta.app.features.circular_economy.domain.model.DeliveryToken
+import com.ecoruta.app.features.circular_economy.domain.model.ListingStatus
+import com.ecoruta.app.features.circular_economy.domain.model.PickupStatus
 import com.ecoruta.app.features.circular_economy.domain.model.RecyclableListing
+import com.ecoruta.app.features.circular_economy.domain.model.RecyclerPickup
 import com.ecoruta.app.features.circular_economy.domain.repository.CircularEconomyRepository
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 class FakeCircularEconomyRepository : CircularEconomyRepository {
 
     var error: Throwable? = null
     var deliveryError: Throwable? = null
+    var validationError: Throwable? = null
+    var availableListingsError: Throwable? = null
+    var takeDeliveryError: Throwable? = null
+    var pickupsError: Throwable? = null
+    var cancelPickupError: Throwable? = null
+    var expectedQrCode: String? = null
+    var qrExpired: Boolean = false
+    var pickupLocation: Pair<Double, Double>? = null
+    val completedPickupIds = mutableSetOf<String>()
+    val pickups = mutableListOf<RecyclerPickup>()
 
     var nextToken = DeliveryToken(
         token = "ECO-TEST-0001",
@@ -109,4 +128,125 @@ class FakeCircularEconomyRepository : CircularEconomyRepository {
     // Retorna el token de entrega simulado para la publicación
     override suspend fun requestDeliveryCode(listingId: String): Result<DeliveryToken> =
         deliveryError?.let { Result.failure(it) } ?: Result.success(nextToken)
+
+    // Simula la validación presencial con QR, geocerca (< 100 m) y multiplicador de volumen
+    override suspend fun validatePickup(
+        pickupId: String,
+        scannedQr: String,
+        latitude: Double,
+        longitude: Double,
+        confirmedVolumeCategory: String,
+    ): Result<DeliveryConfirmation> {
+        validationError?.let { return Result.failure(it) }
+        if (pickupId.isBlank() || scannedQr.isBlank()) {
+            return Result.failure(IllegalArgumentException("Datos de validación incompletos."))
+        }
+        if (pickupId in completedPickupIds) {
+            return Result.failure(IllegalStateException("Esta entrega ya fue procesada o cancelada."))
+        }
+        if (expectedQrCode != null && scannedQr != expectedQrCode) {
+            return Result.failure(IllegalArgumentException("El código QR escaneado es inválido."))
+        }
+        if (qrExpired) {
+            return Result.failure(IllegalStateException("El código QR ha expirado."))
+        }
+        pickupLocation?.let { (targetLat, targetLng) ->
+            if (haversineMeters(targetLat, targetLng, latitude, longitude) > 100.0) {
+                return Result.failure(
+                    IllegalStateException("Ubicación no verificada: Debe estar a menos de 100m de la entrega.")
+                )
+            }
+        }
+
+        val multiplier = when (confirmedVolumeCategory.trim().lowercase().replace(' ', '_')) {
+            "alto", "sack", "voluminoso", "bulky" -> 3
+            "medio", "large_bag", "bolsa_grande" -> 2
+            else -> 1
+        }
+        completedPickupIds.add(pickupId)
+
+        return Result.success(
+            DeliveryConfirmation(
+                success = true,
+                pointsAwarded = 10 * multiplier,
+                message = "Entrega validada y EcoPuntos acreditados exitosamente.",
+            )
+        )
+    }
+
+    // Calcula la distancia en metros entre dos coordenadas geográficas
+    private fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val earthRadiusMeters = 6_371_000.0
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = sin(dLat / 2).pow(2) +
+            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).pow(2)
+        return 2 * earthRadiusMeters * atan2(sqrt(a), sqrt(1 - a))
+    }
+
+    // Retorna las publicaciones disponibles para ser reclamadas por un reciclador
+    override suspend fun getAvailableListings(): Result<List<RecyclableListing>> {
+        (availableListingsError ?: error)?.let { return Result.failure(it) }
+        return Result.success(listings.filter { it.status == "disponible" })
+    }
+
+    // Simula la reserva 1:1 de una publicación disponible; rechaza si ya fue reservada
+    override suspend fun takeDelivery(listingId: String): Result<RecyclerPickup> {
+        (takeDeliveryError ?: error)?.let { return Result.failure(it) }
+        val index = listings.indexOfFirst { it.id == listingId }
+        if (index == -1) return Result.failure(NoSuchElementException("La publicación de material no existe."))
+        val listing = listings[index]
+        if (listing.status != "disponible") {
+            return Result.failure(
+                IllegalStateException("Esta publicación ya no se encuentra disponible (estado actual: ${listing.status}).")
+            )
+        }
+        listings[index] = listing.copy(status = "reservado")
+        val now = System.currentTimeMillis()
+        val pickup = RecyclerPickup(
+            id = "PKP-${pickups.size + 1}",
+            listingId = listing.id,
+            materialType = listing.material,
+            quantityCategory = listing.volume,
+            status = PickupStatus.PENDIENTE,
+            listingStatus = ListingStatus.RESERVADO,
+            createdAtMillis = now,
+            updatedAtMillis = now,
+            address = listing.address,
+            neighborhood = listing.neighborhood,
+            latitude = listing.latitude,
+            longitude = listing.longitude,
+        )
+        pickups.add(0, pickup)
+        return Result.success(pickup)
+    }
+
+    // Retorna las recogidas del reciclador en memoria
+    override suspend fun getMyPickups(): Result<List<RecyclerPickup>> {
+        (pickupsError ?: error)?.let { return Result.failure(it) }
+        return Result.success(pickups.toList())
+    }
+
+    // Cancela una recogida pendiente y devuelve la publicación asociada a disponible
+    override suspend fun cancelPickup(pickupId: String): Result<Unit> {
+        (cancelPickupError ?: error)?.let { return Result.failure(it) }
+        val index = pickups.indexOfFirst { it.id == pickupId }
+        if (index == -1) return Result.failure(NoSuchElementException("La orden de recolección no existe."))
+        val pickup = pickups[index]
+        if (pickup.status != PickupStatus.PENDIENTE) {
+            return Result.failure(IllegalStateException("Solo se pueden cancelar recolecciones en estado pendiente."))
+        }
+        val now = System.currentTimeMillis()
+        pickups[index] = pickup.copy(
+            status = PickupStatus.CANCELADO,
+            listingStatus = ListingStatus.DISPONIBLE,
+            updatedAtMillis = now,
+            cancelledAtMillis = now,
+        )
+        val listingIndex = listings.indexOfFirst { it.id == pickup.listingId }
+        if (listingIndex != -1) {
+            listings[listingIndex] = listings[listingIndex].copy(status = "disponible")
+        }
+        return Result.success(Unit)
+    }
 }

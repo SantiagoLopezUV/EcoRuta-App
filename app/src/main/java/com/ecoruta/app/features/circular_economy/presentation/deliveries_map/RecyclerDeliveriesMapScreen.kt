@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,6 +54,7 @@ import com.ecoruta.app.core.ui.components.EcoRoleTabScreenLayout
 import com.ecoruta.app.core.ui.theme.EcoAccent
 import com.ecoruta.app.core.ui.theme.EcoBlack
 import com.ecoruta.app.core.ui.theme.EcoDimens
+import com.ecoruta.app.core.ui.theme.EcoError
 import com.ecoruta.app.core.ui.theme.EcoFieldBackground
 import com.ecoruta.app.core.ui.theme.EcoGreenSecondary
 import com.ecoruta.app.core.ui.theme.EcoPrimary
@@ -132,7 +134,21 @@ fun RecyclerDeliveriesMapScreen(
             onDeliverySelected = actions.onDeliverySelected,
             onMyLocationClick = actions.onMyLocationClick,
         )
+        state.errorMessage?.let { message ->
+            Text(
+                text = message,
+                style = EcoTextStyles.FieldLabel,
+                color = EcoError,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         when {
+            state.isLoading && state.deliveries.isEmpty() -> Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) { CircularProgressIndicator(color = EcoPrimary) }
             selected == null -> Text(
                 stringResource(R.string.recycler_map_empty),
                 style = EcoTextStyles.Subtitle,
@@ -140,7 +156,12 @@ fun RecyclerDeliveriesMapScreen(
                 modifier = Modifier.padding(vertical = 8.dp),
             )
             state.isListExpanded -> {
-                ExpandedDeliveryCard(delivery = selected, onCollapse = actions.onCollapseList, onTake = { actions.onTakeDelivery(selected) })
+                ExpandedDeliveryCard(
+                    delivery = selected,
+                    isTaking = state.isTaking,
+                    onCollapse = actions.onCollapseList,
+                    onTake = { actions.onTakeDelivery(selected) },
+                )
                 state.visibleDeliveries.filter { it.id != selected.id }.forEach { delivery ->
                     DeliveryRow(delivery = delivery, onClick = { actions.onDeliverySelected(delivery.id) })
                 }
@@ -368,10 +389,20 @@ private fun SelectedDeliveryCard(delivery: RecyclerDelivery, onViewDetail: () ->
     }
 }
 
-// Tarjeta desplegada con volumen, distancia y la acción para tomar la entrega
+// Tarjeta desplegada con volumen, distancia y la acción para tomar o escanear la entrega
 @Composable
-private fun ExpandedDeliveryCard(delivery: RecyclerDelivery, onCollapse: () -> Unit, onTake: () -> Unit) {
+private fun ExpandedDeliveryCard(
+    delivery: RecyclerDelivery,
+    isTaking: Boolean,
+    onCollapse: () -> Unit,
+    onTake: () -> Unit,
+) {
     val shape = RoundedCornerShape(16.dp)
+    val actionTextRes = if (delivery.status == PublicationStatus.RESERVADO) {
+        R.string.recycler_pickups_scan
+    } else {
+        R.string.recycler_delivery_take
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -403,18 +434,11 @@ private fun ExpandedDeliveryCard(delivery: RecyclerDelivery, onCollapse: () -> U
             DeliveryMetric(label = stringResource(R.string.recycler_delivery_volume), value = delivery.volume, modifier = Modifier.weight(1f))
             DeliveryMetric(label = stringResource(R.string.recycler_delivery_distance), value = delivery.distance, modifier = Modifier.weight(1f))
         }
-        Text(
-            stringResource(R.string.recycler_delivery_illustrative),
-            style = EcoTextStyles.FieldLabel,
-            color = EcoSubtitle,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(EcoWhite),
-        )
         EcoPrimaryButton(
-            text = stringResource(R.string.recycler_delivery_take),
+            text = stringResource(actionTextRes),
             onClick = onTake,
+            enabled = !isTaking,
+            isLoading = isTaking,
             height = 48.dp,
             modifier = Modifier.padding(top = 4.dp),
         )

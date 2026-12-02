@@ -5,10 +5,19 @@ package com.ecoruta.app.features.circular_economy
 
 import com.ecoruta.app.core.testing.FakeCircularEconomyRepository
 import com.ecoruta.app.features.circular_economy.data.remote.dto.ListingDto
+import com.ecoruta.app.features.circular_economy.data.remote.dto.PickupConfirmationDto
 import com.ecoruta.app.features.circular_economy.data.remote.dto.PickupQrDto
+import com.ecoruta.app.features.circular_economy.data.remote.dto.PickupValidationRequestDto
+import com.ecoruta.app.features.circular_economy.data.remote.dto.RecyclerPickupDto
+import com.ecoruta.app.features.circular_economy.data.remote.dto.normalizeVolumeCategory
 import com.ecoruta.app.features.circular_economy.data.remote.dto.toDomain
+import com.ecoruta.app.features.circular_economy.data.remote.dto.toJsonObject
 import com.ecoruta.app.features.circular_economy.domain.model.DeliveryToken
+import com.ecoruta.app.features.circular_economy.domain.model.ListingStatus
+import com.ecoruta.app.features.circular_economy.domain.model.PickupStatus
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -169,5 +178,238 @@ class CircularEconomyRepositoryTest {
 
         assertEquals("ECO-PKP-ABCD1234", domain.token)
         assertTrue("La marca de tiempo debe ser mayor a cero", domain.expiresAtMillis > 0)
+    }
+
+    @Test
+    fun validatePickup_successWithinGeofence_returnsPointsByVolume() = runTest {
+        repository.expectedQrCode = "ECO-QR-1234"
+        repository.pickupLocation = 4.0847 to -76.1953
+
+        val lowResult = repository.validatePickup(
+            pickupId = "PKP-01",
+            scannedQr = "ECO-QR-1234",
+            latitude = 4.0848,
+            longitude = -76.1953,
+            confirmedVolumeCategory = "bajo",
+        )
+        val midResult = repository.validatePickup(
+            pickupId = "PKP-02",
+            scannedQr = "ECO-QR-1234",
+            latitude = 4.0847,
+            longitude = -76.1953,
+            confirmedVolumeCategory = "medio",
+        )
+        val highResult = repository.validatePickup(
+            pickupId = "PKP-03",
+            scannedQr = "ECO-QR-1234",
+            latitude = 4.0847,
+            longitude = -76.1953,
+            confirmedVolumeCategory = "alto",
+        )
+
+        assertTrue(lowResult.isSuccess)
+        assertEquals(10, lowResult.getOrNull()?.pointsAwarded)
+        assertTrue(midResult.isSuccess)
+        assertEquals(20, midResult.getOrNull()?.pointsAwarded)
+        assertTrue(highResult.isSuccess)
+        assertEquals(30, highResult.getOrNull()?.pointsAwarded)
+    }
+
+    @Test
+    fun validatePickup_invalidQr_returnsFailure() = runTest {
+        repository.expectedQrCode = "ECO-QR-VALID"
+
+        val result = repository.validatePickup(
+            pickupId = "PKP-01",
+            scannedQr = "ECO-QR-WRONG",
+            latitude = 4.0847,
+            longitude = -76.1953,
+            confirmedVolumeCategory = "medio",
+        )
+
+        assertTrue(result.isFailure)
+        assertEquals("El código QR escaneado es inválido.", result.exceptionOrNull()?.message)
+    }
+
+    @Test
+    fun validatePickup_expiredQr_returnsFailure() = runTest {
+        repository.qrExpired = true
+
+        val result = repository.validatePickup(
+            pickupId = "PKP-01",
+            scannedQr = "ECO-QR-1234",
+            latitude = 4.0847,
+            longitude = -76.1953,
+            confirmedVolumeCategory = "bajo",
+        )
+
+        assertTrue(result.isFailure)
+        assertEquals("El código QR ha expirado.", result.exceptionOrNull()?.message)
+    }
+
+    @Test
+    fun validatePickup_reusedPickup_returnsFailure() = runTest {
+        val first = repository.validatePickup(
+            pickupId = "PKP-01",
+            scannedQr = "ECO-QR-1234",
+            latitude = 4.0847,
+            longitude = -76.1953,
+            confirmedVolumeCategory = "bajo",
+        )
+        val second = repository.validatePickup(
+            pickupId = "PKP-01",
+            scannedQr = "ECO-QR-1234",
+            latitude = 4.0847,
+            longitude = -76.1953,
+            confirmedVolumeCategory = "bajo",
+        )
+
+        assertTrue(first.isSuccess)
+        assertTrue(second.isFailure)
+        assertEquals("Esta entrega ya fue procesada o cancelada.", second.exceptionOrNull()?.message)
+    }
+
+    @Test
+    fun validatePickup_outsideGeofence_returnsFailure() = runTest {
+        repository.pickupLocation = 4.0847 to -76.1953
+
+        val result = repository.validatePickup(
+            pickupId = "PKP-01",
+            scannedQr = "ECO-QR-1234",
+            latitude = 4.0900,
+            longitude = -76.2000,
+            confirmedVolumeCategory = "alto",
+        )
+
+        assertTrue(result.isFailure)
+        assertEquals(
+            "Ubicación no verificada: Debe estar a menos de 100m de la entrega.",
+            result.exceptionOrNull()?.message,
+        )
+    }
+
+    @Test
+    fun validatePickup_networkError_returnsFailure() = runTest {
+        repository.validationError = RuntimeException("Error de conexión con Supabase")
+
+        val result = repository.validatePickup(
+            pickupId = "PKP-01",
+            scannedQr = "ECO-QR-1234",
+            latitude = 4.0847,
+            longitude = -76.1953,
+            confirmedVolumeCategory = "medio",
+        )
+
+        assertTrue(result.isFailure)
+        assertEquals("Error de conexión con Supabase", result.exceptionOrNull()?.message)
+    }
+
+    @Test
+    fun pickupConfirmationDto_toDomain_mapsFieldsCorrectly() {
+        val dto = PickupConfirmationDto(
+            success = true,
+            pointsAwarded = 30,
+            message = "Entrega validada y EcoPuntos acreditados exitosamente.",
+        )
+
+        val domain = dto.toDomain()
+
+        assertTrue(domain.success)
+        assertEquals(30, domain.pointsAwarded)
+        assertEquals("Entrega validada y EcoPuntos acreditados exitosamente.", domain.message)
+    }
+
+    @Test
+    fun normalizeVolumeCategory_mapsAppAndDbValuesCorrectly() {
+        assertEquals("bajo", normalizeVolumeCategory("SMALL_BAG"))
+        assertEquals("bajo", normalizeVolumeCategory("bajo"))
+        assertEquals("medio", normalizeVolumeCategory("LARGE_BAG"))
+        assertEquals("medio", normalizeVolumeCategory("BOLSA_GRANDE"))
+        assertEquals("alto", normalizeVolumeCategory("SACK"))
+        assertEquals("alto", normalizeVolumeCategory("VOLUMINOSO"))
+    }
+
+    @Test
+    fun pickupValidationRequestDto_toJsonObject_mapsRpcParameters() {
+        val request = PickupValidationRequestDto(
+            pickupId = "pickup-uuid-123",
+            scannedQr = "ECO-QR-5678",
+            recyclerLat = 4.0847,
+            recyclerLng = -76.1953,
+            confirmedVolumeCategory = "alto",
+        )
+
+        val json = request.toJsonObject()
+
+        assertEquals("pickup-uuid-123", json["p_pickup_id"]?.jsonPrimitive?.content)
+        assertEquals("ECO-QR-5678", json["p_scanned_qr"]?.jsonPrimitive?.content)
+        assertEquals(4.0847, json["p_recycler_lat"]?.jsonPrimitive?.double ?: 0.0, 0.0001)
+        assertEquals(-76.1953, json["p_recycler_lng"]?.jsonPrimitive?.double ?: 0.0, 0.0001)
+        assertEquals("alto", json["p_confirmed_volume_category"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun getAvailableListings_returnsOnlyDisponibleListings() = runTest {
+        val result = repository.getAvailableListings()
+
+        assertTrue(result.isSuccess)
+        val available = result.getOrNull().orEmpty()
+        assertEquals(1, available.size)
+        assertEquals("LST-03", available.first().id)
+    }
+
+    @Test
+    fun takeDelivery_firstRecyclerWins_secondAttemptFails() = runTest {
+        val first = repository.takeDelivery("LST-03")
+        val second = repository.takeDelivery("LST-03")
+
+        assertTrue(first.isSuccess)
+        assertEquals(PickupStatus.PENDIENTE, first.getOrNull()?.status)
+        assertEquals(ListingStatus.RESERVADO, first.getOrNull()?.listingStatus)
+        assertTrue(second.isFailure)
+    }
+
+    @Test
+    fun cancelPickup_restoresListingToDisponible() = runTest {
+        val pickup = repository.takeDelivery("LST-03").getOrThrow()
+
+        val cancelResult = repository.cancelPickup(pickup.id)
+        val availableAfter = repository.getAvailableListings().getOrThrow()
+
+        assertTrue(cancelResult.isSuccess)
+        assertTrue(availableAfter.any { it.id == "LST-03" })
+    }
+
+    @Test
+    fun recyclerPickupDto_toDomain_mapsEmbeddedListingFields() {
+        val dto = RecyclerPickupDto(
+            id = "pkp-uuid-1",
+            listingId = "lst-uuid-1",
+            status = "pendiente",
+            createdAt = "2026-11-30T10:00:00Z",
+            listing = ListingDto(
+                id = "lst-uuid-1",
+                ownerId = "owner-1",
+                materialType = "PET",
+                quantityCategory = "BOLSA_GRANDE",
+                location = "SRID=4326;POINT(-76.1953 4.0847)",
+                status = "reservado",
+                address = "Calle 25 #10-20",
+                neighborhood = "Centro",
+            ),
+        )
+
+        val domain = dto.toDomain()
+
+        assertEquals("pkp-uuid-1", domain.id)
+        assertEquals("lst-uuid-1", domain.listingId)
+        assertEquals("PET", domain.materialType)
+        assertEquals("BOLSA_GRANDE", domain.quantityCategory)
+        assertEquals(PickupStatus.PENDIENTE, domain.status)
+        assertEquals(ListingStatus.RESERVADO, domain.listingStatus)
+        assertEquals("Calle 25 #10-20", domain.address)
+        assertEquals("Centro", domain.neighborhood)
+        assertEquals(4.0847, domain.latitude ?: 0.0, 0.0001)
+        assertEquals(-76.1953, domain.longitude ?: 0.0, 0.0001)
     }
 }
