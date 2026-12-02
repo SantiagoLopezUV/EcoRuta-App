@@ -3,6 +3,7 @@ package com.ecoruta.app.features.notifications.data.remote.service
 import android.util.Log
 import com.ecoruta.app.features.notifications.domain.repository.FcmTokenRepository
 import com.google.firebase.messaging.FirebaseMessagingService
+import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -10,6 +11,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+@AndroidEntryPoint
 class EcoRutaFirebaseMessagingService : FirebaseMessagingService() {
 
     @Inject
