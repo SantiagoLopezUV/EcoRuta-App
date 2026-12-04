@@ -5,6 +5,7 @@ package com.ecoruta.app.features.profile.presentation
 
 import android.net.Uri
 import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import com.ecoruta.app.R
 import com.ecoruta.app.core.navigation.components.RecyclerTab
 import com.ecoruta.app.core.navigation.components.recyclerTabs
+import com.ecoruta.app.core.ui.components.EcoErrorMessage
+import com.ecoruta.app.core.ui.components.EcoPrimaryButton
 import com.ecoruta.app.core.ui.components.EcoRoleTabScreenLayout
 import com.ecoruta.app.core.ui.theme.EcoAccent
 import com.ecoruta.app.core.ui.theme.EcoBlack
@@ -51,11 +55,13 @@ import com.ecoruta.app.features.profile.presentation.components.ChangeProfileCon
 import com.ecoruta.app.features.profile.presentation.components.EditDataButton
 import com.ecoruta.app.features.profile.presentation.components.ProfilePhotoSheet
 
-// Datos ilustrativos que se muestran en el perfil del reciclador
+// Datos que se muestran en el perfil del reciclador
 data class RecyclerProfileDetails(
     val maskedPhone: String,
     val modality: RecyclerModality,
     val isApproved: Boolean = true,
+    val associationName: String? = null,
+    val companyName: String? = null,
 )
 
 // Acciones disponibles en el perfil del reciclador
@@ -67,6 +73,7 @@ data class RecyclerProfileActions(
     val onChangeProfile: () -> Unit = {},
     val onEditProfile: () -> Unit = {},
     val onSignOut: () -> Unit = {},
+    val onRetry: () -> Unit = {},
     val onTabClick: (RecyclerTab) -> Unit = {},
 )
 
@@ -79,9 +86,13 @@ fun RecyclerProfileScreen(
     actions: RecyclerProfileActions,
     localPhoto: Uri? = null,
     isSigningOut: Boolean = false,
+    isUpdatingPhoto: Boolean = false,
+    isLoading: Boolean = false,
+    hasError: Boolean = false,
+    @StringRes photoErrorRes: Int? = null,
 ) {
     var showPhotoSheet by rememberSaveable { mutableStateOf(false) }
-    if (showPhotoSheet) {
+    if (showPhotoSheet && !isLoading && !hasError) {
         ProfilePhotoSheet(
             hasPhoto = localPhoto != null || profile.photoUrl != null,
             onPhotoSelected = actions.onPhotoSelected,
@@ -96,14 +107,16 @@ fun RecyclerProfileScreen(
         onTabClick = actions.onTabClick,
         onBack = actions.onBack,
         bottomActions = {
-            AccountButton(
-                text = stringResource(R.string.profile_change_profile),
-                iconRes = R.drawable.ic_nav_user,
-                background = EcoAccent,
-                content = EcoBlack,
-                onClick = actions.onChangeProfile,
-            )
-            EditDataButton(onClick = actions.onEditProfile)
+            if (!isLoading && !hasError) {
+                AccountButton(
+                    text = stringResource(R.string.profile_change_profile),
+                    iconRes = R.drawable.ic_nav_user,
+                    background = EcoAccent,
+                    content = EcoBlack,
+                    onClick = actions.onChangeProfile,
+                )
+                EditDataButton(onClick = actions.onEditProfile)
+            }
             AccountButton(
                 text = stringResource(if (isSigningOut) R.string.profile_signing_out else R.string.home_logout),
                 iconRes = R.drawable.ic_profile_logout,
@@ -117,55 +130,89 @@ fun RecyclerProfileScreen(
             Text(stringResource(R.string.recycler_profile_title), style = EcoTextStyles.Title, color = EcoTitle)
             Text(stringResource(R.string.recycler_profile_description), style = EcoTextStyles.Subtitle, color = EcoSubtitle)
         }
-        UserCard(
-            profile = profile,
-            localPhoto = localPhoto,
-            isUpdatingPhoto = false,
-            onChangePhoto = { showPhotoSheet = true },
-            footer = stringResource(R.string.recycler_profile_illustrative),
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(EcoFieldBackground)
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            ProfileDetailRow(R.drawable.ic_phone, stringResource(R.string.registration_phone_label), details.maskedPhone)
-            ProfileDetailRow(
-                R.drawable.ic_nav_user,
-                stringResource(R.string.recycler_profile_modality),
-                stringResource(
-                    if (details.modality == RecyclerModality.INDEPENDENT) R.string.registration_type_independent else R.string.registration_type_company_recycler,
-                ),
-            )
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(EcoFieldBackground)
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(EcoWhite),
+        when {
+            isLoading -> Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 48.dp),
                 contentAlignment = Alignment.Center,
+            ) { CircularProgressIndicator(color = EcoPrimary) }
+
+            hasError -> Column(
+                modifier = Modifier.padding(top = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Icon(painterResource(R.drawable.ic_circle_check), contentDescription = null, tint = EcoGreenSecondary, modifier = Modifier.size(20.dp))
+                EcoErrorMessage(text = stringResource(R.string.profile_load_error))
+                EcoPrimaryButton(text = stringResource(R.string.action_retry), onClick = actions.onRetry)
             }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.recycler_profile_status), style = EcoTextStyles.FieldLabel, color = EcoSubtitle)
-                Text(
-                    stringResource(if (details.isApproved) R.string.recycler_profile_approved else R.string.recycler_sent_status),
-                    style = EcoTextStyles.ButtonText,
-                    color = EcoGreenSecondary,
+
+            else -> {
+                UserCard(
+                    profile = profile,
+                    localPhoto = localPhoto,
+                    isUpdatingPhoto = isUpdatingPhoto,
+                    onChangePhoto = { showPhotoSheet = true },
+                    footer = profile.email.ifBlank { stringResource(R.string.recycler_profile_illustrative) },
                 )
+                photoErrorRes?.let { EcoErrorMessage(text = stringResource(it)) }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(EcoFieldBackground)
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    ProfileDetailRow(R.drawable.ic_phone, stringResource(R.string.registration_phone_label), details.maskedPhone)
+                    ProfileDetailRow(
+                        R.drawable.ic_nav_user,
+                        stringResource(R.string.recycler_profile_modality),
+                        stringResource(
+                            if (details.modality == RecyclerModality.INDEPENDENT) R.string.registration_type_independent else R.string.registration_type_company_recycler,
+                        ),
+                    )
+                    details.companyName?.takeIf { it.isNotBlank() }?.let { companyName ->
+                        ProfileDetailRow(
+                            R.drawable.ic_building,
+                            stringResource(R.string.recycler_edit_profile_company_label),
+                            companyName,
+                        )
+                    }
+                    details.associationName?.takeIf { it.isNotBlank() }?.let { associationName ->
+                        ProfileDetailRow(
+                            R.drawable.ic_profile_users,
+                            stringResource(R.string.recycler_edit_profile_association_label),
+                            associationName,
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(EcoFieldBackground)
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(EcoWhite),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(painterResource(R.drawable.ic_circle_check), contentDescription = null, tint = EcoGreenSecondary, modifier = Modifier.size(20.dp))
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(stringResource(R.string.recycler_profile_status), style = EcoTextStyles.FieldLabel, color = EcoSubtitle)
+                        Text(
+                            stringResource(if (details.isApproved) R.string.recycler_profile_approved else R.string.recycler_sent_status),
+                            style = EcoTextStyles.ButtonText,
+                            color = EcoGreenSecondary,
+                        )
+                    }
+                }
             }
         }
     }
@@ -208,6 +255,10 @@ fun RecyclerChangeProfileScreen(
     actions: ChangeProfileActions,
     onTabClick: (RecyclerTab) -> Unit,
     tabs: List<RecyclerTab>,
+    isSwitching: Boolean = false,
+    @StringRes switchErrorRes: Int? = null,
+    isLoading: Boolean = false,
+    hasError: Boolean = false,
 ) {
     EcoRoleTabScreenLayout(
         items = tabs,
@@ -221,7 +272,26 @@ fun RecyclerChangeProfileScreen(
             Text(stringResource(R.string.change_profile_title), style = EcoTextStyles.Title, color = EcoTitle)
             Text(stringResource(R.string.change_profile_description), style = EcoTextStyles.Subtitle, color = EcoSubtitle)
         }
-        ChangeProfileContent(profile = profile, actions = actions)
+        when {
+            isLoading -> Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 40.dp),
+                contentAlignment = Alignment.Center,
+            ) { CircularProgressIndicator(color = EcoPrimary) }
+
+            hasError -> Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                EcoErrorMessage(text = stringResource(R.string.profile_load_error))
+                EcoPrimaryButton(text = stringResource(R.string.action_retry), onClick = actions.onRetry)
+            }
+
+            else -> ChangeProfileContent(
+                profile = profile,
+                actions = actions,
+                isSwitching = isSwitching,
+                switchErrorRes = switchErrorRes,
+            )
+        }
     }
 }
 

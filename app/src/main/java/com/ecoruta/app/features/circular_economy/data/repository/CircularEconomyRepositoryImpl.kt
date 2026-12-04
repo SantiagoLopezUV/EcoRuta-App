@@ -126,21 +126,21 @@ class CircularEconomyRepositoryImpl @Inject constructor(
         Unit
     }
 
-    // Obtiene el token de entrega dinámico asignado a la recolección de la publicación
-    override suspend fun requestDeliveryCode(listingId: String): Result<DeliveryToken> = runCatching {
-        val pickup = postgrest.from("recycler_pickups")
-            .select {
-                filter {
-                    eq("listing_id", listingId)
-                    isIn("status", listOf("pendiente", "en_camino"))
-                }
-                order("created_at", Order.DESCENDING)
-                limit(1)
-            }
-            .decodeList<PickupQrDto>()
-            .firstOrNull() ?: error("No se encontró una orden de recolección activa para la publicación solicitada")
+    // Obtiene o regenera el token QR dinámico de 5 min asignado a la recolección de la publicación
+    override suspend fun requestDeliveryCode(
+        listingId: String,
+        forceRenew: Boolean,
+    ): Result<DeliveryToken> = runCatching {
+        auth.currentUserOrNull()?.id
+            ?: error("No existe una sesión activa para solicitar el código QR")
 
-        pickup.toDomain()
+        postgrest.rpc(
+            function = "get_or_renew_delivery_qr",
+            parameters = buildJsonObject {
+                put("p_listing_id", listingId.trim())
+                put("p_force_renew", forceRenew)
+            },
+        ).decodeAs<PickupQrDto>().toDomain()
     }
 
     // Ejecuta el RPC atómico para validar QR, geocerca <100mt y acreditar EcoPuntos
@@ -189,17 +189,29 @@ class CircularEconomyRepositoryImpl @Inject constructor(
         error("El código QR escaneado es inválido.")
     }
 
-    // Consulta las publicaciones disponibles visibles para recicladores aprobados (RLS)
-    override suspend fun getAvailableListings(): Result<List<RecyclableListing>> = runCatching {
+    // Consulta las publicaciones disponibles cercanas mediante RPC PostGIS (verifica aprobación y clave)
+    override suspend fun getAvailableListings(
+        latitude: Double?,
+        longitude: Double?,
+        radiusMeters: Double,
+    ): Result<List<RecyclableListing>> = runCatching {
         auth.currentUserOrNull()?.id
             ?: error("No existe una sesión activa para consultar entregas disponibles")
 
-        postgrest.from("recyclable_material_listings")
-            .select {
-                filter { eq("status", "disponible") }
-                order("created_at", Order.DESCENDING)
+        val params = buildJsonObject {
+            if (latitude != null && longitude != null) {
+                put("p_recycler_lat", latitude)
+                put("p_recycler_lng", longitude)
             }
-            .decodeList<ListingDto>()
+            if (radiusMeters > 0.0) {
+                put("p_radius_meters", radiusMeters)
+            }
+        }
+
+        postgrest.rpc(
+            function = "get_nearby_available_listings",
+            parameters = params,
+        ).decodeList<ListingDto>()
             .map { it.toDomain() }
     }
 

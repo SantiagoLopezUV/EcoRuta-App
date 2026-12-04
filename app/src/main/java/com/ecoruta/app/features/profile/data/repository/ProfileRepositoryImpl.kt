@@ -5,17 +5,23 @@ package com.ecoruta.app.features.profile.data.repository
 
 import com.ecoruta.app.features.profile.data.remote.dto.BusinessApplicationDto
 import com.ecoruta.app.features.profile.data.remote.dto.CitizenDataDto
+import com.ecoruta.app.features.profile.data.remote.dto.CompanySummaryDto
 import com.ecoruta.app.features.profile.data.remote.dto.PendingRoleItemDto
 import com.ecoruta.app.features.profile.data.remote.dto.ProfileDto
 import com.ecoruta.app.features.profile.data.remote.dto.RecyclerApplicationDto
+import com.ecoruta.app.features.profile.data.remote.dto.RecyclerDataDto
 import com.ecoruta.app.features.profile.data.remote.dto.UserRoleItemDto
+import com.ecoruta.app.features.profile.domain.model.ApprovedCompany
 import com.ecoruta.app.features.profile.domain.model.Profile
 import com.ecoruta.app.features.profile.domain.model.UserRole
 import com.ecoruta.app.features.profile.domain.model.UserRolesSummary
 import com.ecoruta.app.features.profile.domain.repository.ProfileRepository
 import io.github.jan.supabase.auth.Auth
 import io.github.jan.supabase.postgrest.Postgrest
+import io.github.jan.supabase.postgrest.query.Columns
+import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.storage.Storage
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import javax.inject.Inject
@@ -51,13 +57,48 @@ class ProfileRepositoryImpl @Inject constructor(
             null
         }
 
-        // Obtiene los roles aprobados y los que se encuentran pendientes de moderación
-        val approvedRoles = getActiveRoles().getOrDefault(setOf(UserRole.CIUDADANO))
-        val pendingRoles = getPendingRoles().getOrDefault(emptySet())
+        // Consulta los datos del reciclador si cuenta con registro en la tabla recyclers
+        val recyclerDto = try {
+            postgrest.from("recyclers")
+                .select(Columns.list("profile_id", "phone", "association_name", "company_id", "status", "id_document_pdf_url")) {
+                    filter { eq("profile_id", user.id) }
+                }
+                .decodeSingleOrNull<RecyclerDataDto>()
+        } catch (_: Exception) {
+            null
+        }
+
+        // Consulta el nombre de la empresa vinculada cuando existe company_id
+        val linkedCompanyName = recyclerDto?.companyId?.let { companyId ->
+            try {
+                postgrest.from("companies")
+                    .select(Columns.list("id", "name", "type")) {
+                        filter { eq("id", companyId) }
+                    }
+                    .decodeSingleOrNull<CompanySummaryDto>()
+                    ?.name
+            } catch (_: Exception) {
+                null
+            }
+        }
 
         // Determina el rol activo prefiriendo active_role y usando role_code como respaldo
         val rawActive = profileDto.activeRole ?: profileDto.roleCode ?: "citizen"
         val activeRole = UserRole.fromCode(rawActive)
+
+        // Obtiene los roles aprobados y los que se encuentran pendientes de moderación
+        val approvedRoles = getActiveRoles().getOrDefault(setOf(activeRole))
+        val pendingRoles = getPendingRoles().getOrDefault(emptySet())
+
+        val resolvedPhone = if (activeRole == UserRole.RECICLADOR) {
+            recyclerDto?.phone?.takeIf { it.isNotBlank() }
+                ?: profileDto.phone?.takeIf { it.isNotBlank() }
+                ?: citizenDto?.phone
+        } else {
+            citizenDto?.phone?.takeIf { it.isNotBlank() }
+                ?: recyclerDto?.phone?.takeIf { it.isNotBlank() }
+                ?: profileDto.phone
+        }
 
         // Construye el modelo de dominio unificando la información de las tablas
         Profile(
@@ -73,7 +114,12 @@ class ProfileRepositoryImpl @Inject constructor(
             city = citizenDto?.neighborhood?.takeIf { it.isNotBlank() } ?: "Tuluá",
             ecoPoints = citizenDto?.ecopointsBalance ?: 0,
             photoUrl = profileDto.avatarUrl,
-            phone = citizenDto?.phone ?: profileDto.phone,
+            phone = resolvedPhone,
+            recyclerAssociation = recyclerDto?.associationName,
+            recyclerCompanyId = recyclerDto?.companyId,
+            recyclerCompanyName = linkedCompanyName,
+            recyclerStatus = recyclerDto?.status,
+            recyclerIdDocumentUrl = recyclerDto?.idDocumentPdfUrl,
         )
     }
 
@@ -103,8 +149,6 @@ class ProfileRepositoryImpl @Inject constructor(
                 result.add(UserRole.CIUDADANO)
             }
         }
-        // Todo usuario registrado en el sistema cuenta con el rol base de ciudadano
-        result.add(UserRole.CIUDADANO)
         result
     }
 
@@ -274,5 +318,135 @@ class ProfileRepositoryImpl @Inject constructor(
         }
 
         publicUrl
+    }
+
+    // Elimina la URL del avatar del usuario autenticado en la tabla profiles
+    override suspend fun removeAvatar(): Result<Unit> = runCatching {
+        val userId = auth.currentUserOrNull()?.id
+            ?: error("No existe una sesión activa para eliminar el avatar")
+
+        postgrest.from("profiles").update(
+            buildJsonObject {
+                put("avatar_url", JsonNull)
+            },
+        ) {
+            filter { eq("id", userId) }
+        }
+    }
+
+    // Consulta las empresas gestoras aprobadas y activas para vinculación de recicladores
+    override suspend fun getApprovedCompanies(query: String): Result<List<ApprovedCompany>> = runCatching {
+        val cleanQuery = query.trim()
+        val companies = postgrest.from("companies")
+            .select(Columns.list("id", "name", "type")) {
+                filter {
+                    eq("status", "aprobado")
+                    eq("is_active", true)
+                    if (cleanQuery.isNotBlank()) {
+                        ilike("name", "%$cleanQuery%")
+                    }
+                }
+                order("name", Order.ASCENDING)
+            }
+            .decodeList<CompanySummaryDto>()
+
+        companies.map { dto ->
+            ApprovedCompany(
+                id = dto.id,
+                name = dto.name,
+                type = formatCompanyType(dto.type),
+            )
+        }
+    }
+
+    // Actualiza nombre, teléfono, asociación y cédula opcional del reciclador en Supabase
+    override suspend fun updateRecyclerProfile(
+        fullName: String,
+        phone: String,
+        associationName: String?,
+        idDocumentBytes: ByteArray?,
+        idDocumentFileName: String?,
+    ): Result<Profile> = runCatching {
+        val userId = auth.currentUserOrNull()?.id
+            ?: error("No existe una sesión activa para actualizar el perfil")
+
+        val cleanName = fullName.trim()
+        val cleanPhone = phone.replace(" ", "").trim()
+        val cleanAssociation = associationName?.trim()?.takeIf { it.isNotBlank() }
+
+        // Sube la nueva cédula en PDF al bucket institucional cuando el usuario adjunta un archivo
+        val uploadedPdfUrl = if (idDocumentBytes != null && !idDocumentFileName.isNullOrBlank()) {
+            val safeName = idDocumentFileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val path = "$userId/${System.currentTimeMillis()}_$safeName"
+            val bucket = storage.from("institutional-docs")
+            bucket.upload(path, idDocumentBytes) {
+                upsert = true
+            }
+            bucket.publicUrl(path)
+        } else {
+            null
+        }
+
+        // Actualiza los datos base en public.profiles
+        postgrest.from("profiles").update(
+            buildJsonObject {
+                put("full_name", cleanName)
+                put("phone", cleanPhone)
+            },
+        ) {
+            filter { eq("id", userId) }
+        }
+
+        // Comprueba si ya existe la fila en public.recyclers para actualizar sin sobreescribir empresa ni estado
+        val existingRecycler = postgrest.from("recyclers")
+            .select(Columns.list("profile_id")) {
+                filter { eq("profile_id", userId) }
+            }
+            .decodeSingleOrNull<RecyclerDataDto>()
+
+        if (existingRecycler != null) {
+            val recyclerPatch = buildJsonObject {
+                put("phone", cleanPhone)
+                if (cleanAssociation != null) {
+                    put("association_name", cleanAssociation)
+                } else {
+                    put("association_name", JsonNull)
+                }
+                if (uploadedPdfUrl != null) {
+                    put("id_document_pdf_url", uploadedPdfUrl)
+                }
+            }
+            postgrest.from("recyclers").update(recyclerPatch) {
+                filter { eq("profile_id", userId) }
+            }
+        } else {
+            postgrest.from("recyclers").insert(
+                RecyclerApplicationDto(
+                    profileId = userId,
+                    phone = cleanPhone,
+                    associationName = cleanAssociation,
+                    companyId = null,
+                    idDocumentPdfUrl = uploadedPdfUrl,
+                    status = "pendiente",
+                ),
+            )
+        }
+
+        getProfile().getOrThrow()
+    }
+
+    // Traduce los códigos de tipo de empresa almacenados en Postgres a etiquetas legibles
+    private fun formatCompanyType(types: List<String>): String {
+        if (types.isEmpty()) return "Empresa gestora"
+        return types.joinToString(" · ") { raw ->
+            when (raw.trim().lowercase()) {
+                "reciclaje" -> "Reciclaje"
+                "aseo" -> "Aseo"
+                "escombros" -> "Escombros"
+                "asociacion", "asociación" -> "Asociación"
+                "cooperativa" -> "Cooperativa"
+                else -> raw.trim().replaceFirstChar { it.uppercase() }
+            }
+        }
     }
 }

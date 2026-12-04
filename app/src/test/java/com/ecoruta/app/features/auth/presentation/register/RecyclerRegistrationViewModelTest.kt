@@ -1,7 +1,11 @@
 package com.ecoruta.app.features.auth.presentation.register
 
 import com.ecoruta.app.R
+import com.ecoruta.app.core.testing.FakeAuthRepository
+import com.ecoruta.app.core.testing.FakeProfileRepository
 import com.ecoruta.app.core.testing.MainDispatcherRule
+import com.ecoruta.app.features.profile.presentation.Company
+import java.io.IOException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -16,18 +20,22 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
-// Pruebas de los campos, la validación y el estado del formulario de registro del reciclador
+// Pruebas de los campos, validación y registro real del reciclador independiente y vinculado
 @OptIn(ExperimentalCoroutinesApi::class)
 class RecyclerRegistrationViewModelTest {
 
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule()
 
+    private lateinit var authRepository: FakeAuthRepository
+    private lateinit var profileRepository: FakeProfileRepository
     private lateinit var viewModel: RecyclerRegistrationViewModel
 
     @Before
     fun setUp() {
-        viewModel = RecyclerRegistrationViewModel()
+        authRepository = FakeAuthRepository()
+        profileRepository = FakeProfileRepository()
+        viewModel = RecyclerRegistrationViewModel(authRepository, profileRepository)
     }
 
     // Llena el formulario con datos válidos para que cada prueba cambie solo el campo que revisa
@@ -271,5 +279,95 @@ class RecyclerRegistrationViewModelTest {
 
         assertTrue(events.isEmpty())
         collector.cancel()
+    }
+
+    @Test
+    fun submitIndependent_registersWithNullCompanyIdAndEmitsAccountCreated() = runTest {
+        val events = mutableListOf<RecyclerRegistrationEvent>()
+        val collector = launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.events.toList(events) }
+
+        fillValidForm()
+        viewModel.onSubmitIndependent(pdfBytes = byteArrayOf(1, 2, 3), pdfFileName = "cedula.pdf")
+        advanceUntilIdle()
+
+        assertEquals(1, authRepository.recyclerRegistrations.size)
+        val saved = authRepository.recyclerRegistrations.single()
+        assertEquals("ana@correo.com", saved.email)
+        assertEquals("EcoRuta_1116234567", saved.password)
+        assertEquals("Ana Gómez", saved.fullName)
+        assertEquals("1116234567", saved.documentNumber)
+        assertEquals("3001234567", saved.phone)
+        assertNull(saved.companyId)
+        assertEquals(listOf<RecyclerRegistrationEvent>(RecyclerRegistrationEvent.AccountCreated("ana@correo.com")), events)
+        assertFalse(viewModel.uiState.value.isCreatingAccount)
+        assertNull(viewModel.uiState.value.submitErrorRes)
+        collector.cancel()
+    }
+
+    @Test
+    fun submitIndependent_duplicateEmail_setsSubmitErrorAndDoesNotEmitEvent() = runTest {
+        val events = mutableListOf<RecyclerRegistrationEvent>()
+        val collector = launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.events.toList(events) }
+
+        authRepository.error = IllegalStateException("El correo ya está registrado")
+        fillValidForm()
+        viewModel.onSubmitIndependent(pdfBytes = byteArrayOf(1, 2, 3), pdfFileName = "cedula.pdf")
+        advanceUntilIdle()
+
+        assertEquals(R.string.registration_error_email_registered, viewModel.uiState.value.submitErrorRes)
+        assertFalse(viewModel.uiState.value.isCreatingAccount)
+        assertTrue(events.isEmpty())
+        collector.cancel()
+    }
+
+    @Test
+    fun loadCompanies_loadsApprovedCompaniesAndFiltersByQuery() = runTest {
+        viewModel.loadCompanies()
+        advanceUntilIdle()
+
+        assertEquals(2, viewModel.uiState.value.companyResults.size)
+        assertNull(viewModel.uiState.value.companySearchErrorRes)
+
+        viewModel.onCompanyQueryChange("EcoVida")
+        assertEquals(1, viewModel.uiState.value.companyResults.size)
+        assertEquals("Cooperativa EcoVida Tuluá", viewModel.uiState.value.companyResults.single().name)
+    }
+
+    @Test
+    fun loadCompaniesError_setsCompanySearchError() = runTest {
+        profileRepository.error = IOException("Sin conexión")
+        viewModel.loadCompanies()
+        advanceUntilIdle()
+
+        assertEquals(R.string.recycler_company_search_error, viewModel.uiState.value.companySearchErrorRes)
+        assertTrue(viewModel.uiState.value.companyResults.isEmpty())
+        assertFalse(viewModel.uiState.value.isSearchingCompanies)
+    }
+
+    @Test
+    fun completeCompanyRegistration_registersWithCompanyIdAndEmitsEvent() = runTest {
+        val events = mutableListOf<RecyclerRegistrationEvent>()
+        val collector = launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.events.toList(events) }
+
+        fillValidForm()
+        val company = Company("11111111-1111-1111-1111-111111111111", "Asorecicladores del Valle", "Reciclaje")
+        viewModel.onCompanySelected(company)
+        viewModel.onCompleteCompanyRegistration(pdfBytes = byteArrayOf(9, 8), pdfFileName = "cedula.pdf")
+        advanceUntilIdle()
+
+        assertEquals(1, authRepository.recyclerRegistrations.size)
+        assertEquals(company.id, authRepository.recyclerRegistrations.single().companyId)
+        assertEquals(listOf<RecyclerRegistrationEvent>(RecyclerRegistrationEvent.CompanyRegistrationCompleted), events)
+        collector.cancel()
+    }
+
+    @Test
+    fun resendConfirmationEmail_callsRepositoryAndMarksSent() = runTest {
+        viewModel.onEmailChange("ana@correo.com")
+        viewModel.onResendConfirmationEmail()
+        advanceUntilIdle()
+
+        assertEquals(listOf("ana@correo.com"), authRepository.resentSignUpConfirmationEmails)
+        assertEquals(ResendLinkStatus.SENT, viewModel.uiState.value.resendStatus)
     }
 }

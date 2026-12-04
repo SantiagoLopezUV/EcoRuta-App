@@ -31,8 +31,11 @@ interface CircularEconomyRepository {
     // Cancela una publicación propia de material reciclable actualizando su estado a cancelado
     suspend fun cancelListing(id: String): Result<Unit>
     
-    // Genera un token de entrega de un solo uso válido por 5 minutos para la publicación indicada
-    suspend fun requestDeliveryCode(listingId: String): Result<DeliveryToken>
+    // Obtiene o regenera un token de entrega de un solo uso válido por 5 minutos para la publicación indicada
+    suspend fun requestDeliveryCode(
+        listingId: String,
+        forceRenew: Boolean = false,
+    ): Result<DeliveryToken>
 
     // Valida la entrega presencial mediante QR escaneado, posición GPS < 100mt y volumen confirmado
     suspend fun validatePickup(
@@ -43,8 +46,12 @@ interface CircularEconomyRepository {
         confirmedVolumeCategory: String,
     ): Result<DeliveryConfirmation>
 
-    // Consulta las publicaciones disponibles para que un reciclador aprobado las tome
-    suspend fun getAvailableListings(): Result<List<RecyclableListing>>
+    // Consulta las publicaciones disponibles cercanas mediante RPC PostGIS para recicladores aprobados
+    suspend fun getAvailableListings(
+        latitude: Double? = null,
+        longitude: Double? = null,
+        radiusMeters: Double = 10_000.0,
+    ): Result<List<RecyclableListing>>
 
     // Reserva 1:1 una publicación disponible; el primer reciclador que la toma gana
     suspend fun takeDelivery(listingId: String): Result<RecyclerPickup>

@@ -25,6 +25,7 @@ data class ListingDto(
     @SerialName("cancelled_at") val cancelledAt: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null,
+    @SerialName("distance_meters") val distanceMeters: Double? = null,
 )
 
 @Serializable
@@ -66,6 +67,7 @@ fun ListingDto.toDomain(): RecyclableListing {
         neighborhood = neighborhood,
         photoUrl = photoUrl,
         ownerId = ownerId,
+        distanceMeters = distanceMeters,
     )
 }
 

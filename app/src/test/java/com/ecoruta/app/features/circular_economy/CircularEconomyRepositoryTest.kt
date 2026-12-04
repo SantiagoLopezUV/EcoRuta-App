@@ -412,4 +412,42 @@ class CircularEconomyRepositoryTest {
         assertEquals(4.0847, domain.latitude ?: 0.0, 0.0001)
         assertEquals(-76.1953, domain.longitude ?: 0.0, 0.0001)
     }
+
+    @Test
+    fun getAvailableListings_withGps_filtersByRadiusAndOrdersByDistance() = runTest {
+        repository.listings.clear()
+        repository.createListing("PET", "BOLSA_GRANDE", latitude = 4.2500, longitude = -76.3500)
+        repository.createListing("CARTON", "BOLSA_PEQUEÑA", latitude = 4.0860, longitude = -76.1960)
+        repository.createListing("VIDRIO", "VOLUMINOSO", latitude = 4.0848, longitude = -76.1954)
+
+        val result = repository.getAvailableListings(
+            latitude = 4.0847,
+            longitude = -76.1953,
+            radiusMeters = 5_000.0,
+        )
+
+        assertTrue(result.isSuccess)
+        val nearby = result.getOrNull().orEmpty()
+        assertEquals(2, nearby.size)
+        assertEquals("VIDRIO", nearby[0].material)
+        assertEquals("CARTON", nearby[1].material)
+        assertTrue((nearby[0].distanceMeters ?: Double.MAX_VALUE) < (nearby[1].distanceMeters ?: 0.0))
+    }
+
+    @Test
+    fun listingDto_toDomain_preservesServerDistanceMeters() {
+        val dto = ListingDto(
+            id = "nearby-uuid-1",
+            ownerId = "owner-1",
+            materialType = "PET",
+            quantityCategory = "BOLSA_GRANDE",
+            location = "SRID=4326;POINT(-76.1953 4.0847)",
+            status = "disponible",
+            distanceMeters = 342.5,
+        )
+
+        val domain = dto.toDomain()
+
+        assertEquals(342.5, domain.distanceMeters ?: 0.0, 0.01)
+    }
 }
