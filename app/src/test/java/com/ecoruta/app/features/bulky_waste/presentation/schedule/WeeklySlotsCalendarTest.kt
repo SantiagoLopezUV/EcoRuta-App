@@ -219,6 +219,56 @@ class WeeklySlotsCalendarTest {
         assertEquals(expected, state.availableDays)
     }
 
+    // Llena el formulario con datos válidos y elige el día indicado
+    private fun fillRequest(viewModel: ScheduleRcdViewModel, day: Long) {
+        viewModel.onTypeSelected(DebrisType.FURNITURE)
+        viewModel.onDescriptionChange("Sofá de tres puestos y una mesa de comedor")
+        viewModel.onAddressChange("Carrera 30 #22-10, La Esperanza")
+        viewModel.onDaySelected(day)
+    }
+
+    // Valida que cuando un ciudadano toma el último cupo del día el siguiente ya no pueda elegirlo
+    @Test
+    fun testLastSlotTakenIsNotOfferedToNextCitizen() = testScope.runTest {
+        repository.weeklyCapacities = mapOf(1 to 1, 2 to 1, 3 to 1, 4 to 1, 5 to 1, 6 to 1, 7 to 0)
+        val first = ScheduleRcdViewModel(repository)
+        advanceUntilIdle()
+        val lastSlotDay = first.uiState.value.availableDays.min()
+        fillRequest(first, lastSlotDay)
+        assertTrue(first.onSubmit())
+        advanceUntilIdle()
+        assertEquals(lastSlotDay, first.uiState.value.submitted?.scheduledDateMillis)
+
+        val second = ScheduleRcdViewModel(repository)
+        advanceUntilIdle()
+        fillRequest(second, lastSlotDay)
+
+        val state = second.uiState.value
+        assertFalse(lastSlotDay in state.availableDays)
+        assertNull(state.selectedDay)
+        assertFalse(second.onSubmit())
+        assertEquals(1, repository.requests.count { it.scheduledDateMillis == lastSlotDay })
+    }
+
+    // Valida que un calendario abierto antes de que se agote el cupo lo quite al reintentar la consulta
+    @Test
+    fun testStaleCalendarDropsTakenSlotAfterRetry() = testScope.runTest {
+        repository.weeklyCapacities = mapOf(1 to 1, 2 to 1, 3 to 1, 4 to 1, 5 to 1, 6 to 1, 7 to 0)
+        val first = ScheduleRcdViewModel(repository)
+        val second = ScheduleRcdViewModel(repository)
+        advanceUntilIdle()
+        val lastSlotDay = first.uiState.value.availableDays.min()
+        assertTrue(lastSlotDay in second.uiState.value.availableDays)
+
+        fillRequest(first, lastSlotDay)
+        first.onSubmit()
+        advanceUntilIdle()
+        second.onRetryDays()
+        advanceUntilIdle()
+
+        assertFalse(lastSlotDay in second.uiState.value.availableDays)
+    }
+
     // Pendiente: la prueba de dos solicitudes simultáneas por el último cupo depende de ECO-1017
     // Esa tarjeta agrega la función atómica de Santiago en el backend que reserva el cupo del día
     // Su prueba real será de integración contra la base local y no una prueba unitaria con el fake
