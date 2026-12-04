@@ -83,6 +83,10 @@ class AuthRepositoryImpl @Inject constructor(
         } ?: auth.currentUserOrNull()
           ?: error("No se pudo obtener la información de la cuenta tras el registro")
 
+        if (userInfo.identities?.isEmpty() == true) {
+            error("El correo ya está registrado")
+        }
+
         UserAccount(
             id = userInfo.id,
             email = userInfo.email ?: email,
@@ -330,6 +334,11 @@ class AuthRepositoryImpl @Inject constructor(
             this.data = metadata
         } ?: auth.currentUserOrNull()
           ?: error("No se pudo obtener la información de la cuenta tras el registro")
+
+        // Con confirmación de correo activa, Supabase responde con identities vacío si el correo ya existe
+        if (userInfo.identities?.isEmpty() == true) {
+            error("El correo ya está registrado")
+        }
 
         val isConfirmed = userInfo.emailConfirmedAt != null
         val account = UserAccount(
