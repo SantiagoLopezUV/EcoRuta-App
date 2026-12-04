@@ -2,9 +2,11 @@ package com.ecoruta.app.features.profile
 
 import com.ecoruta.app.features.profile.data.remote.dto.BusinessApplicationDto
 import com.ecoruta.app.features.profile.data.remote.dto.CitizenDataDto
+import com.ecoruta.app.features.profile.data.remote.dto.CompanySummaryDto
 import com.ecoruta.app.features.profile.data.remote.dto.PendingRoleItemDto
 import com.ecoruta.app.features.profile.data.remote.dto.ProfileDto
 import com.ecoruta.app.features.profile.data.remote.dto.RecyclerApplicationDto
+import com.ecoruta.app.features.profile.data.remote.dto.RecyclerDataDto
 import com.ecoruta.app.features.profile.data.remote.dto.UserRoleItemDto
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -149,5 +151,44 @@ class ProfileRepositoryDtoTest {
         val decoded = json.decodeFromString<PendingRoleItemDto>(rawJson)
         assertEquals("user-uuid-999", decoded.profileId)
         assertEquals("pendiente", decoded.status)
+    }
+
+    // Valida la deserialización de la tabla 'public.recyclers' para el perfil real del reciclador
+    @Test
+    fun testRecyclerDataDtoDeserialization() {
+        val rawJson = """
+            {
+                "profile_id": "rec-uuid-1",
+                "phone": "3106405924",
+                "association_name": "Asorecicladores Tuluá",
+                "company_id": "11111111-1111-1111-1111-111111111111",
+                "status": "aprobado",
+                "id_document_pdf_url": "https://supabase.co/storage/v1/object/public/institutional-docs/rec-uuid-1/cedula.pdf"
+            }
+        """.trimIndent()
+
+        val decoded = json.decodeFromString<RecyclerDataDto>(rawJson)
+        assertEquals("rec-uuid-1", decoded.profileId)
+        assertEquals("3106405924", decoded.phone)
+        assertEquals("Asorecicladores Tuluá", decoded.associationName)
+        assertEquals("11111111-1111-1111-1111-111111111111", decoded.companyId)
+        assertEquals("aprobado", decoded.status)
+    }
+
+    // Valida la deserialización de empresas gestoras aprobadas desde 'public.companies'
+    @Test
+    fun testCompanySummaryDtoDeserialization() {
+        val rawJson = """
+            {
+                "id": "22222222-2222-2222-2222-222222222222",
+                "name": "Cooperativa EcoVida",
+                "type": ["reciclaje", "aseo"]
+            }
+        """.trimIndent()
+
+        val decoded = json.decodeFromString<CompanySummaryDto>(rawJson)
+        assertEquals("22222222-2222-2222-2222-222222222222", decoded.id)
+        assertEquals("Cooperativa EcoVida", decoded.name)
+        assertEquals(listOf("reciclaje", "aseo"), decoded.type)
     }
 }
