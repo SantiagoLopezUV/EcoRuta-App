@@ -35,6 +35,8 @@ class FakeCircularEconomyRepository : CircularEconomyRepository {
         token = "ECO-TEST-0001",
         expiresAtMillis = System.currentTimeMillis() + 300_000L,
     )
+    var renewedToken: DeliveryToken? = null
+    var lastForceRenew: Boolean? = null
 
     val listings = mutableListOf(
         RecyclableListing(
@@ -125,9 +127,16 @@ class FakeCircularEconomyRepository : CircularEconomyRepository {
         return Result.success(Unit)
     }
 
-    // Retorna el token de entrega simulado para la publicación
-    override suspend fun requestDeliveryCode(listingId: String): Result<DeliveryToken> =
-        deliveryError?.let { Result.failure(it) } ?: Result.success(nextToken)
+    // Retorna o renueva el token de entrega simulado para la publicación
+    override suspend fun requestDeliveryCode(
+        listingId: String,
+        forceRenew: Boolean,
+    ): Result<DeliveryToken> {
+        lastForceRenew = forceRenew
+        deliveryError?.let { return Result.failure(it) }
+        val token = if (forceRenew) renewedToken ?: nextToken else nextToken
+        return Result.success(token)
+    }
 
     // Simula la validación presencial con QR, geocerca (< 100 m) y multiplicador de volumen
     override suspend fun validatePickup(
@@ -184,10 +193,28 @@ class FakeCircularEconomyRepository : CircularEconomyRepository {
         return 2 * earthRadiusMeters * atan2(sqrt(a), sqrt(1 - a))
     }
 
-    // Retorna las publicaciones disponibles para ser reclamadas por un reciclador
-    override suspend fun getAvailableListings(): Result<List<RecyclableListing>> {
+    // Retorna las publicaciones disponibles cercanas aplicando radio y orden por distancia cuando hay GPS
+    override suspend fun getAvailableListings(
+        latitude: Double?,
+        longitude: Double?,
+        radiusMeters: Double,
+    ): Result<List<RecyclableListing>> {
         (availableListingsError ?: error)?.let { return Result.failure(it) }
-        return Result.success(listings.filter { it.status == "disponible" })
+        val available = listings.filter { it.status == "disponible" }
+        if (latitude == null || longitude == null) return Result.success(available)
+
+        val withDistances = available.mapNotNull { listing ->
+            val lat = listing.latitude
+            val lng = listing.longitude
+            if (lat == null || lng == null) {
+                listing
+            } else {
+                val dist = haversineMeters(latitude, longitude, lat, lng)
+                if (radiusMeters > 0.0 && dist > radiusMeters) null else listing.copy(distanceMeters = dist)
+            }
+        }.sortedBy { it.distanceMeters ?: Double.MAX_VALUE }
+
+        return Result.success(withDistances)
     }
 
     // Simula la reserva 1:1 de una publicación disponible; rechaza si ya fue reservada

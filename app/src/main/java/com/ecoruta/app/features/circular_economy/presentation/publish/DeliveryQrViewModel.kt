@@ -1,7 +1,7 @@
 package com.ecoruta.app.features.circular_economy.presentation.publish
 
 // ViewModel para el código QR de entrega
-// Solicita el token al backend y lo refresca automáticamente al expirar
+// Solicita el token al backend y permite renovarlo manualmente al expirar
 
 import androidx.annotation.StringRes
 import androidx.lifecycle.SavedStateHandle
@@ -13,9 +13,7 @@ import com.ecoruta.app.features.circular_economy.domain.model.DeliveryToken
 import com.ecoruta.app.features.circular_economy.domain.model.RecyclableListing
 import com.ecoruta.app.features.circular_economy.domain.repository.CircularEconomyRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,25 +31,16 @@ class DeliveryQrViewModel @Inject constructor(
     private val _state = MutableStateFlow(DeliveryCodeUiState())
     val state: StateFlow<DeliveryCodeUiState> = _state.asStateFlow()
 
-    private var refreshJob: Job? = null
-    private var hasRetriedExpired = false
-
     init {
         loadQrCode()
     }
 
-    // Carga la publicación y el token de entrega en paralelo; programa la renovación automática al expirar
-    fun loadQrCode() {
-        hasRetriedExpired = false
-        fetchQrCode()
-    }
-
-    private fun fetchQrCode() {
-        refreshJob?.cancel()
+    // Carga la publicación y el token de entrega vigente en paralelo
+    fun loadQrCode(forceRenew: Boolean = false) {
         _state.value = DeliveryCodeUiState(isLoading = true)
         viewModelScope.launch {
             val listingDeferred = async { repository.getListing(listingId) }
-            val tokenDeferred = async { repository.requestDeliveryCode(listingId) }
+            val tokenDeferred = async { repository.requestDeliveryCode(listingId, forceRenew = forceRenew) }
             val listingResult = listingDeferred.await()
             val tokenResult = tokenDeferred.await()
 
@@ -70,24 +59,12 @@ class DeliveryQrViewModel @Inject constructor(
                 publication = listingResult.getOrNull()?.toPresentation(),
                 code = token.toPresentation(),
             )
-            scheduleRefresh(token)
         }
     }
 
-    // Espera hasta que el token expire y lanza una nueva solicitud evitando bucles con tokens vencidos
-    private fun scheduleRefresh(token: DeliveryToken) {
-        val remainingMs = token.expiresAtMillis - System.currentTimeMillis()
-        if (remainingMs <= 0L) {
-            if (hasRetriedExpired) return
-            hasRetriedExpired = true
-        } else {
-            hasRetriedExpired = false
-        }
-
-        refreshJob = viewModelScope.launch {
-            delay(remainingMs.coerceAtLeast(0L))
-            fetchQrCode()
-        }
+    // Emite un nuevo token QR de 5 minutos solo cuando el ciudadano presiona renovar
+    fun renewQrCode() {
+        loadQrCode(forceRenew = true)
     }
 
     private fun RecyclableListing.toPresentation(): RecyclingPublication = RecyclingPublication(

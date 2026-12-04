@@ -13,7 +13,8 @@ import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.postgrest.PropertyConversionMethod
 import io.github.jan.supabase.realtime.Realtime
 import io.github.jan.supabase.storage.Storage
-import io.ktor.client.engine.cio.CIO
+import io.ktor.client.engine.okhttp.OkHttp
+import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 
 // Proveedor e inicializador del cliente Supabase
@@ -30,9 +31,15 @@ val supabase = createSupabaseClient(
     supabaseUrl = BuildConfig.SUPABASE_URL,
     supabaseKey = BuildConfig.SUPABASE_ANON_KEY
 ) {
-    //definir el motor de red asíncrono que utilizará el SDK de Supabase para comunicarse por internet
-    // CIO - Coroutine-based I/O
-    httpEngine = CIO.create()
+    // Motor OkHttp recomendado para Android: soporta fallback IPv6/IPv4 y reconexión automática
+    httpEngine = OkHttp.create {
+        config {
+            connectTimeout(15, TimeUnit.SECONDS)
+            readTimeout(30, TimeUnit.SECONDS)
+            writeTimeout(30, TimeUnit.SECONDS)
+            retryOnConnectionFailure(true)
+        }
+    }
 
     install(Auth){              // administra el token JWT, permite no volver a iniciar sesión¿
         flowType = FlowType.PKCE        // Flujo de autenticación, da seguridad contra ataques de intercepción al JWT

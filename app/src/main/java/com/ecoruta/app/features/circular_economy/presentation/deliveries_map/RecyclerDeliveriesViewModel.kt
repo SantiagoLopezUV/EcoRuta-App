@@ -54,7 +54,12 @@ class RecyclerDeliveriesViewModel @Inject constructor(
                 )
             }
 
-            val availableDeferred = async { repository.getAvailableListings() }
+            val availableDeferred = async {
+                repository.getAvailableListings(
+                    latitude = recyclerLatitude,
+                    longitude = recyclerLongitude,
+                )
+            }
             val pickupsDeferred = async { repository.getMyPickups() }
             val availableResult = availableDeferred.await()
             val pickupsResult = pickupsDeferred.await()
@@ -192,7 +197,7 @@ class RecyclerDeliveriesViewModel @Inject constructor(
         val availableItems = available
             .filter { it.id !in reservedListingIds }
             .mapIndexed { index, listing ->
-                val distanceMeters = computeDistanceMeters(listing.latitude, listing.longitude)
+                val distanceMeters = listing.distanceMeters ?: computeDistanceMeters(listing.latitude, listing.longitude)
                 distanceMeters to listing.toRecyclerDelivery(index, distanceMeters)
             }
 
