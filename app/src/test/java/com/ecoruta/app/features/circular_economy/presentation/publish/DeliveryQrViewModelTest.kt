@@ -8,12 +8,15 @@ import com.ecoruta.app.core.navigation.NavigationDestination
 import com.ecoruta.app.core.testing.FakeCircularEconomyRepository
 import com.ecoruta.app.core.testing.MainDispatcherRule
 import com.ecoruta.app.features.circular_economy.domain.model.DeliveryToken
+import com.ecoruta.app.features.circular_economy.presentation.scanner.RecyclerScannerViewModel
+import com.ecoruta.app.features.circular_economy.presentation.scanner.ScanResult
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -176,6 +179,97 @@ class DeliveryQrViewModelTest {
             runCurrent()
 
             assertTrue(!viewModel.state.value.isLoading)
+        }
+    }
+
+    @Test
+    fun initialLoad_beforeResponse_showsLoadingWithoutCode() = runTest {
+        withViewModel { viewModel ->
+            val state = viewModel.state.value
+            assertTrue(state.isLoading)
+            assertNull(state.code)
+            assertNull(state.error)
+        }
+    }
+
+    @Test
+    fun initialLoad_exposesExpiryForCountdown() = runTest {
+        val expiresAt = System.currentTimeMillis() + 300_000L
+        fakeRepository.nextToken = DeliveryToken(token = "ECO-COUNTDOWN", expiresAtMillis = expiresAt)
+
+        withViewModel { viewModel ->
+            runCurrent()
+
+            assertEquals(expiresAt, viewModel.state.value.code?.expiresAtMillis)
+        }
+    }
+
+    @Test
+    fun renewQrCode_whileRequesting_showsLoading() = runTest {
+        withViewModel { viewModel ->
+            runCurrent()
+
+            viewModel.renewQrCode()
+
+            assertTrue(viewModel.state.value.isLoading)
+            runCurrent()
+            assertFalse(viewModel.state.value.isLoading)
+        }
+    }
+
+    @Test
+    fun renewQrCode_onFailure_setsErrorWithoutCode() = runTest {
+        withViewModel { viewModel ->
+            runCurrent()
+            assertNotNull(viewModel.state.value.code)
+
+            fakeRepository.deliveryError = RuntimeException("Token service unavailable")
+            viewModel.renewQrCode()
+            runCurrent()
+
+            val state = viewModel.state.value
+            assertNull(state.code)
+            assertNotNull(state.error)
+            assertFalse(state.isLoading)
+        }
+    }
+
+    @Test
+    fun renewQrCode_newCodeInvalidatesPrevious_oldCodeRejectedWhenScanned() = runTest {
+        fakeRepository.nextToken = DeliveryToken(
+            token = "ECO-OLD",
+            expiresAtMillis = System.currentTimeMillis() + 300_000L,
+        )
+        fakeRepository.renewedToken = DeliveryToken(
+            token = "ECO-NEW",
+            expiresAtMillis = System.currentTimeMillis() + 300_000L,
+        )
+        withViewModel { viewModel ->
+            runCurrent()
+            viewModel.renewQrCode()
+            runCurrent()
+            // El backend solo acepta el último código emitido para la publicación
+            fakeRepository.expectedQrCode = viewModel.state.value.code?.token
+
+            val scanner = RecyclerScannerViewModel(fakeRepository)
+            try {
+                scanner.onDeliverySelected(delivery = null, pickupId = "PKP-RENEW")
+                scanner.onQrScanned("ECO-OLD")
+                scanner.confirmDelivery(latitude = 4.0847, longitude = -76.1953)
+                runCurrent()
+
+                assertTrue(scanner.state.value.result is ScanResult.Failed)
+                assertNull(scanner.state.value.pointsAwarded)
+                assertFalse("PKP-RENEW" in fakeRepository.completedPickupIds)
+
+                scanner.onQrScanned("ECO-NEW")
+                scanner.confirmDelivery(latitude = 4.0847, longitude = -76.1953)
+                runCurrent()
+
+                assertEquals(ScanResult.Completed, scanner.state.value.result)
+            } finally {
+                scanner.viewModelScope.cancel()
+            }
         }
     }
 }
