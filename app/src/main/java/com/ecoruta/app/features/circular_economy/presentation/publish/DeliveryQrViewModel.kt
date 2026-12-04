@@ -41,17 +41,22 @@ class DeliveryQrViewModel @Inject constructor(
     }
 
     // Carga la publicación y el token de entrega en paralelo; programa la renovación automática al expirar
-    fun loadQrCode() {
+    fun loadQrCode(forceRenew: Boolean = false) {
         hasRetriedExpired = false
-        fetchQrCode()
+        fetchQrCode(forceRenew = forceRenew)
     }
 
-    private fun fetchQrCode() {
+    // Fuerza la emisión de un nuevo token QR con vigencia fresca de 5 minutos
+    fun renewQrCode() {
+        loadQrCode(forceRenew = true)
+    }
+
+    private fun fetchQrCode(forceRenew: Boolean) {
         refreshJob?.cancel()
         _state.value = DeliveryCodeUiState(isLoading = true)
         viewModelScope.launch {
             val listingDeferred = async { repository.getListing(listingId) }
-            val tokenDeferred = async { repository.requestDeliveryCode(listingId) }
+            val tokenDeferred = async { repository.requestDeliveryCode(listingId, forceRenew = forceRenew) }
             val listingResult = listingDeferred.await()
             val tokenResult = tokenDeferred.await()
 
@@ -74,7 +79,7 @@ class DeliveryQrViewModel @Inject constructor(
         }
     }
 
-    // Espera hasta que el token expire y lanza una nueva solicitud evitando bucles con tokens vencidos
+    // Espera hasta que el token expire y solicita una renovación evitando bucles con tokens vencidos
     private fun scheduleRefresh(token: DeliveryToken) {
         val remainingMs = token.expiresAtMillis - System.currentTimeMillis()
         if (remainingMs <= 0L) {
@@ -86,7 +91,7 @@ class DeliveryQrViewModel @Inject constructor(
 
         refreshJob = viewModelScope.launch {
             delay(remainingMs.coerceAtLeast(0L))
-            fetchQrCode()
+            fetchQrCode(forceRenew = true)
         }
     }
 

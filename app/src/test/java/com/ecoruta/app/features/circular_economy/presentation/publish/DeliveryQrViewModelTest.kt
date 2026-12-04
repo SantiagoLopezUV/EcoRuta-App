@@ -157,6 +157,27 @@ class DeliveryQrViewModelTest {
     }
 
     @Test
+    fun renewQrCode_passesForceRenewTrue_andUpdatesToken() = runTest {
+        fakeRepository.nextToken = DeliveryToken(
+            token = "ECO-EXPIRED",
+            expiresAtMillis = 1L,
+        )
+        fakeRepository.renewedToken = DeliveryToken(
+            token = "ECO-FRESH-5M",
+            expiresAtMillis = System.currentTimeMillis() + 300_000L,
+        )
+
+        withViewModel { viewModel ->
+            runCurrent()
+            viewModel.renewQrCode()
+            runCurrent()
+
+            assertEquals(true, fakeRepository.lastForceRenew)
+            assertEquals("ECO-FRESH-5M", viewModel.state.value.code?.token)
+        }
+    }
+
+    @Test
     fun state_isNotLoading_afterSuccessfulLoad() = runTest {
         withViewModel { viewModel ->
             runCurrent()

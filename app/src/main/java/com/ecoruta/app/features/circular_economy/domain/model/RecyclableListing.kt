@@ -25,4 +25,5 @@ data class RecyclableListing(
     val neighborhood: String? = null,
     val photoUrl: String? = null,
     val ownerId: String? = null,
+    val distanceMeters: Double? = null,
 )

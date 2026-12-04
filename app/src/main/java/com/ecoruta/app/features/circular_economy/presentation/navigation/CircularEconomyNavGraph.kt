@@ -235,7 +235,7 @@ fun NavGraphBuilder.circularEconomyGraph(
 
         DeliveryCodeScreen(
             state = state,
-            onRenew = qrViewModel::loadQrCode,
+            onRenew = qrViewModel::renewQrCode,
             onBack = { navController.popBackStack() },
         )
     }
