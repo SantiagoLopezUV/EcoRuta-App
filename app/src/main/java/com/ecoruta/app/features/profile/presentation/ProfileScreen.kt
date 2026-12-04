@@ -3,6 +3,7 @@ package com.ecoruta.app.features.profile.presentation
 // Vista composable de perfil adaptable según estado de autenticación
 // Con sesión: datos y balance. Sin sesión: banner de bienvenida y candados en privadas
 
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,12 +30,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -59,6 +63,9 @@ import com.ecoruta.app.core.ui.theme.EcoTitle
 import com.ecoruta.app.core.ui.theme.EcoWhite
 import com.ecoruta.app.features.profile.presentation.components.ProfilePhotoSheet
 import com.ecoruta.app.features.reports.presentation.create.rememberPhotoThumbnail
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.URL
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -200,7 +207,13 @@ internal fun UserCard(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(50.dp)) {
                 val photoDescription = stringResource(R.string.profile_photo_description, profile.fullName)
-                val thumbnail = localPhoto?.let { rememberPhotoThumbnail(it, maxSizePx = 160) }
+                val localThumbnail = localPhoto?.let { rememberPhotoThumbnail(it, maxSizePx = 160) }
+                val remoteThumbnail = if (localThumbnail == null) {
+                    profile.photoUrl?.takeIf { it.isNotBlank() }?.let { rememberRemotePhotoThumbnail(it) }
+                } else {
+                    null
+                }
+                val thumbnail = localThumbnail ?: remoteThumbnail
                 if (thumbnail != null) {
                     Image(
                         bitmap = thumbnail,
@@ -289,6 +302,21 @@ private fun EcoPointsCard(points: Int?, modifier: Modifier = Modifier, emptyText
 
 // Formatea el puntaje con separador de miles colombiano
 private fun formatPoints(points: Int): String = NumberFormat.getIntegerInstance(Locale.forLanguageTag("es-CO")).format(points)
+
+// Descarga y decodifica el avatar remoto almacenado en Supabase Storage
+@Composable
+private fun rememberRemotePhotoThumbnail(url: String): ImageBitmap? {
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, url) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                URL(url).openStream().use { stream ->
+                    BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                }
+            }.getOrNull()
+        }
+    }
+    return bitmap
+}
 
 private fun UserRole.roleNameRes(): Int = when (this) {
     UserRole.CIUDADANO -> R.string.role_citizen

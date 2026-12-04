@@ -3,6 +3,10 @@ package com.ecoruta.app.features.circular_economy.presentation.navigation
 // Subgrafo de navegación del módulo reciclador
 // Conecta el mapa de entregas con las pestañas de rutas, escáner y perfil del reciclador
 
+import android.content.Context
+import android.net.Uri
+import android.webkit.MimeTypeMap
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -13,6 +17,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
@@ -43,35 +48,39 @@ import com.ecoruta.app.features.circular_economy.presentation.scanner.ConfirmVol
 import com.ecoruta.app.features.circular_economy.presentation.scanner.RecyclerScanResultScreen
 import com.ecoruta.app.features.circular_economy.presentation.scanner.RecyclerScannerScreen
 import com.ecoruta.app.features.circular_economy.presentation.scanner.RecyclerScannerViewModel
-import kotlinx.coroutines.launch
 import com.ecoruta.app.features.profile.presentation.RecyclerChangeProfileScreen
 import com.ecoruta.app.features.profile.presentation.RecyclerEditProfileActions
 import com.ecoruta.app.features.profile.presentation.RecyclerEditProfileScreen
-import com.ecoruta.app.features.profile.presentation.RecyclerEditProfileUiState
 import com.ecoruta.app.features.profile.presentation.RecyclerProfileActions
-import com.ecoruta.app.features.profile.presentation.RecyclerModality
+import com.ecoruta.app.features.profile.presentation.RecyclerProfileEvent
 import com.ecoruta.app.features.profile.presentation.RecyclerProfileScreen
-import com.ecoruta.app.features.profile.presentation.SampleRecyclerDetails
-import com.ecoruta.app.features.profile.presentation.SampleRecyclerProfile
+import com.ecoruta.app.features.profile.presentation.RecyclerProfileViewModel
 import com.ecoruta.app.features.profile.presentation.UserRole
 import com.ecoruta.app.features.profile.presentation.components.ChangeProfileActions
-import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // Registra las pantallas del reciclador con sesión iniciada
 fun NavGraphBuilder.recyclerGraph(navController: NavHostController) {
-    // El dato de ejemplo decide si el reciclador está vinculado a una empresa mientras no exista el ViewModel
-    val isCompanyLinked = SampleRecyclerDetails.modality == RecyclerModality.COMPANY_LINKED
-    val tabs = recyclerTabs(isCompanyLinked)
+    // Modalidad real del reciclador sincronizada desde Supabase para mostrar u ocultar la pestaña de rutas
+    var isCompanyLinked by mutableStateOf(false)
     val tabClick: (RecyclerTab) -> Unit = { tab -> navController.navigateToRecyclerTab(tab, isCompanyLinked) }
     // Entrega tomada en el mapa o recogida seleccionada para el flujo de escaneo
     var activeDelivery by mutableStateOf<RecyclerDelivery?>(null)
     var activePickupId by mutableStateOf<String?>(null)
 
-    composable(EcoRutaDestination.DELIVERY_MAP) {
+    composable(EcoRutaDestination.DELIVERY_MAP) { entry ->
         val viewModel: RecyclerDeliveriesViewModel = hiltViewModel()
+        val profileViewModel: RecyclerProfileViewModel = hiltViewModel(entry)
         val state by viewModel.state.collectAsStateWithLifecycle()
+        val profileState by profileViewModel.uiState.collectAsStateWithLifecycle()
         val context = LocalContext.current
         val scope = rememberCoroutineScope()
+
+        LaunchedEffect(profileState.isCompanyLinked) {
+            isCompanyLinked = profileState.isCompanyLinked
+        }
 
         LaunchedEffect(Unit) {
             val coordinates = context.getCurrentCoordinates()
@@ -92,7 +101,7 @@ fun NavGraphBuilder.recyclerGraph(navController: NavHostController) {
 
         RecyclerDeliveriesMapScreen(
             state = state,
-            tabs = tabs,
+            tabs = recyclerTabs(isCompanyLinked),
             actions = RecyclerDeliveriesActions(
                 onMaterialFilterChange = viewModel::onMaterialFilterChange,
                 onStatusFilterChange = viewModel::onStatusFilterChange,
@@ -152,7 +161,7 @@ fun NavGraphBuilder.recyclerGraph(navController: NavHostController) {
             onRequestCamera = cameraGate.onRequest,
             onBack = { navController.popBackStack() },
             onTabClick = tabClick,
-            tabs = tabs,
+            tabs = recyclerTabs(isCompanyLinked),
         )
     }
 
@@ -208,7 +217,7 @@ fun NavGraphBuilder.recyclerGraph(navController: NavHostController) {
             },
             onBack = { navController.popBackStack() },
             onTabClick = tabClick,
-            tabs = tabs,
+            tabs = recyclerTabs(isCompanyLinked),
         )
     }
 
@@ -228,7 +237,7 @@ fun NavGraphBuilder.recyclerGraph(navController: NavHostController) {
             },
             onBack = { navController.popBackStack() },
             onTabClick = tabClick,
-            tabs = tabs,
+            tabs = recyclerTabs(isCompanyLinked),
         )
     }
 
@@ -248,7 +257,7 @@ fun NavGraphBuilder.recyclerGraph(navController: NavHostController) {
 
         RecyclerPickupsScreen(
             state = state,
-            tabs = tabs,
+            tabs = recyclerTabs(isCompanyLinked),
             actions = RecyclerPickupsActions(
                 onTabSelected = viewModel::onTabSelected,
                 onCancelClick = viewModel::onCancelClick,
@@ -280,7 +289,7 @@ fun NavGraphBuilder.recyclerGraph(navController: NavHostController) {
         RecyclerAssignedRouteScreen(
             route = SampleAssignedRoute,
             locationStatus = locationGate.status,
-            tabs = tabs,
+            tabs = recyclerTabs(isCompanyLinked),
             actions = AssignedRouteActions(
                 onBack = { navController.popBackStack() },
                 onViewOnMap = locationGate.onStart,
@@ -291,63 +300,166 @@ fun NavGraphBuilder.recyclerGraph(navController: NavHostController) {
         )
     }
 
-    composable(EcoRutaDestination.RECYCLER_PROFILE) {
-        var localPhoto by remember { mutableStateOf<Uri?>(null) }
+    composable(EcoRutaDestination.RECYCLER_PROFILE) { entry ->
+        val profileViewModel = sharedRecyclerProfileViewModel(navController, entry)
+        val profileState by profileViewModel.uiState.collectAsStateWithLifecycle()
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+
+        LaunchedEffect(Unit) {
+            profileViewModel.refresh()
+        }
+
+        LaunchedEffect(profileState.isCompanyLinked) {
+            isCompanyLinked = profileState.isCompanyLinked
+        }
+
+        LaunchedEffect(profileViewModel) {
+            profileViewModel.events.collect { event ->
+                if (event is RecyclerProfileEvent.SignedOut) {
+                    navController.goToPublicHomeAfterSignOut()
+                }
+            }
+        }
+
         RecyclerProfileScreen(
-            profile = SampleRecyclerProfile,
-            details = SampleRecyclerDetails,
-            tabs = tabs,
-            localPhoto = localPhoto,
+            profile = profileState.profile,
+            details = profileState.details,
+            tabs = recyclerTabs(isCompanyLinked),
+            localPhoto = profileState.localPhoto,
+            isSigningOut = profileState.isSigningOut,
+            isUpdatingPhoto = profileState.isUpdatingPhoto,
+            isLoading = profileState.isLoading,
+            hasError = profileState.hasError,
+            photoErrorRes = profileState.photoErrorRes,
             actions = RecyclerProfileActions(
                 onBack = { navController.popBackStack() },
-                onPhotoSelected = { localPhoto = it },
-                onRemovePhoto = { localPhoto = null },
+                onPhotoSelected = { uri ->
+                    scope.launch {
+                        val bytes = withContext(Dispatchers.IO) { readUriBytes(context, uri) }
+                        if (bytes != null) {
+                            profileViewModel.uploadAvatar(
+                                imageBytes = bytes,
+                                localUri = uri,
+                                extension = resolveImageExtension(context, uri),
+                            )
+                        }
+                    }
+                },
+                onRemovePhoto = profileViewModel::removeAvatar,
                 onChangeProfile = { navController.navigate(EcoRutaDestination.RECYCLER_CHANGE_PROFILE) { launchSingleTop = true } },
-                onEditProfile = { navController.navigate(EcoRutaDestination.RECYCLER_EDIT_PROFILE) { launchSingleTop = true } },
-                onSignOut = { navController.goToPublicHomeAfterSignOut() },
+                onEditProfile = {
+                    profileViewModel.prepareEditForm()
+                    navController.navigate(EcoRutaDestination.RECYCLER_EDIT_PROFILE) { launchSingleTop = true }
+                },
+                onSignOut = profileViewModel::signOut,
+                onRetry = profileViewModel::refresh,
                 onTabClick = tabClick,
             ),
         )
     }
 
-    composable(EcoRutaDestination.RECYCLER_EDIT_PROFILE) {
-        // Arranca con el nombre del perfil ilustrativo y guardar no hace nada hasta que exista el ViewModel
-        var state by remember { mutableStateOf(RecyclerEditProfileUiState(fullName = SampleRecyclerProfile.fullName)) }
-        val pickDocument = rememberPdfPicker { document -> state = state.copy(idDocument = document, documentErrorRes = null) }
+    composable(EcoRutaDestination.RECYCLER_EDIT_PROFILE) { entry ->
+        val profileViewModel = sharedRecyclerProfileViewModel(navController, entry)
+        val editState by profileViewModel.editState.collectAsStateWithLifecycle()
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+        val pickDocument = rememberPdfPicker(profileViewModel::onDocumentPicked)
+
+        LaunchedEffect(Unit) {
+            profileViewModel.prepareEditForm()
+        }
+
         RecyclerEditProfileScreen(
-            state = state,
+            state = editState,
             actions = RecyclerEditProfileActions(
-                onFullNameChange = { state = state.copy(fullName = it, fullNameErrorRes = null) },
-                onPhoneChange = { state = state.copy(phone = it, phoneErrorRes = null) },
-                onAssociationChange = { state = state.copy(association = it) },
+                onFullNameChange = profileViewModel::onFullNameChange,
+                onPhoneChange = profileViewModel::onPhoneChange,
+                onAssociationChange = profileViewModel::onAssociationChange,
                 onPickDocument = pickDocument,
-                onDocumentRemoved = { state = state.copy(idDocument = null) },
+                onDocumentRemoved = profileViewModel::onDocumentRemoved,
+                onSave = {
+                    val picked = editState.idDocument
+                    if (picked != null) {
+                        scope.launch {
+                            val bytes = withContext(Dispatchers.IO) { readUriBytes(context, picked.uri) }
+                            profileViewModel.saveProfile(
+                                documentBytes = bytes,
+                                documentFileName = picked.name,
+                            )
+                        }
+                    } else {
+                        profileViewModel.saveProfile()
+                    }
+                },
                 onCancel = { navController.popBackStack() },
                 onBack = { navController.popBackStack() },
             ),
         )
     }
 
-    composable(EcoRutaDestination.RECYCLER_CHANGE_PROFILE) {
-        RecyclerChangeProfileScreen(
-            profile = SampleRecyclerProfile,
-            actions = ChangeProfileActions(
-                onBack = { navController.popBackStack() },
-                onSwitchRole = { role ->
-                    navController.navigate(EcoRutaDestination.homeForRole(role)) {
+    composable(EcoRutaDestination.RECYCLER_CHANGE_PROFILE) { entry ->
+        val profileViewModel = sharedRecyclerProfileViewModel(navController, entry)
+        val profileState by profileViewModel.uiState.collectAsStateWithLifecycle()
+
+        LaunchedEffect(Unit) {
+            profileViewModel.refresh()
+        }
+
+        LaunchedEffect(profileViewModel) {
+            profileViewModel.events.collect { event ->
+                if (event is RecyclerProfileEvent.RoleSwitched) {
+                    navController.navigate(EcoRutaDestination.homeForRole(event.role)) {
                         popUpTo(navController.graph.id) { inclusive = true }
                         launchSingleTop = true
                     }
-                },
+                }
+            }
+        }
+
+        RecyclerChangeProfileScreen(
+            profile = profileState.profile,
+            isSwitching = profileState.isSwitchingRole,
+            switchErrorRes = profileState.switchErrorRes,
+            isLoading = profileState.isLoading,
+            hasError = profileState.hasError,
+            actions = ChangeProfileActions(
+                onBack = { navController.popBackStack() },
+                onSwitchRole = profileViewModel::onSwitchRole,
                 onRequestRole = { role ->
                     val route = if (role == UserRole.COMERCIO) EcoRutaDestination.STORE_REQUEST else EcoRutaDestination.RECYCLER_APPLICATION
                     navController.navigate(route) { launchSingleTop = true }
                 },
+                onRetry = profileViewModel::refresh,
             ),
             onTabClick = tabClick,
-            tabs = tabs,
+            tabs = recyclerTabs(isCompanyLinked),
         )
     }
+}
+
+// Comparte el ViewModel del perfil reciclador con el mapa base para sincronizar pestañas y edición
+@Composable
+private fun sharedRecyclerProfileViewModel(
+    navController: NavHostController,
+    entry: NavBackStackEntry,
+): RecyclerProfileViewModel {
+    val rootEntry = remember(entry) {
+        runCatching { navController.getBackStackEntry(EcoRutaDestination.DELIVERY_MAP) }.getOrNull()
+    }
+    return if (rootEntry != null) hiltViewModel(rootEntry) else hiltViewModel(entry)
+}
+
+// Lee los bytes de un archivo seleccionado por el usuario mediante ContentResolver
+private fun readUriBytes(context: Context, uri: Uri): ByteArray? = runCatching {
+    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+}.getOrNull()
+
+// Obtiene una extensión de imagen segura a partir del MIME del proveedor
+private fun resolveImageExtension(context: Context, uri: Uri): String {
+    val mimeType = context.contentResolver.getType(uri)
+    val extension = mimeType?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
+    return extension?.lowercase()?.takeIf { it.isNotBlank() } ?: "jpg"
 }
 
 // Navega entre las pestañas del reciclador conservando el mapa de entregas como base de la pila
