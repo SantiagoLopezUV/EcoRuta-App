@@ -122,37 +122,30 @@ class DeliveryQrViewModelTest {
     }
 
     @Test
-    fun autoRefresh_requestsNewToken_whenExpired() = runTest {
+    fun expiredToken_doesNotAutoRefresh_untilManualRenewIsTriggered() = runTest {
         fakeRepository.nextToken = DeliveryToken(
             token = "ECO-FIRST",
             expiresAtMillis = System.currentTimeMillis() + 5_000L,
+        )
+        fakeRepository.renewedToken = DeliveryToken(
+            token = "ECO-RENEWED",
+            expiresAtMillis = System.currentTimeMillis() + 300_000L,
         )
         withViewModel { viewModel ->
             runCurrent()
             assertEquals("ECO-FIRST", viewModel.state.value.code?.token)
 
-            fakeRepository.nextToken = DeliveryToken(
-                token = "ECO-RENEWED",
-                expiresAtMillis = System.currentTimeMillis() + 300_000L,
-            )
-            advanceTimeBy(6_000L)
-            runCurrent()
-
-            val state = viewModel.state.value
-            assertEquals("ECO-RENEWED", state.code?.token)
-        }
-    }
-
-    @Test
-    fun autoRefresh_stopsLoop_whenTokenRemainsExpired() = runTest {
-        fakeRepository.nextToken = DeliveryToken(token = "ECO-EXPIRED", expiresAtMillis = 1L)
-        withViewModel { viewModel ->
-            runCurrent()
+            // Al expirar el contador no se regenera automáticamente
             advanceTimeBy(10_000L)
             runCurrent()
+            assertEquals("ECO-FIRST", viewModel.state.value.code?.token)
+            assertEquals(false, fakeRepository.lastForceRenew)
 
-            assertEquals("ECO-EXPIRED", viewModel.state.value.code?.token)
-            assertTrue(!viewModel.state.value.isLoading)
+            // Solo al pulsar "Generar nuevo código" solicita un token fresco
+            viewModel.renewQrCode()
+            runCurrent()
+            assertEquals("ECO-RENEWED", viewModel.state.value.code?.token)
+            assertEquals(true, fakeRepository.lastForceRenew)
         }
     }
 
