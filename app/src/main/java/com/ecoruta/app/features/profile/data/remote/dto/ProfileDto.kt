@@ -37,3 +37,22 @@ data class UserRoleItemDto(
     @SerialName("role_code") val roleCode: String,
     @SerialName("created_at") val createdAt: String? = null,
 )
+
+// Datos complementarios del reciclador almacenados en la tabla recyclers
+@Serializable
+data class RecyclerDataDto(
+    @SerialName("profile_id") val profileId: String,
+    @SerialName("phone") val phone: String? = null,
+    @SerialName("association_name") val associationName: String? = null,
+    @SerialName("company_id") val companyId: String? = null,
+    @SerialName("status") val status: String = "pendiente",
+    @SerialName("id_document_pdf_url") val idDocumentPdfUrl: String? = null,
+)
+
+// Resumen público de una empresa gestora aprobada y activa
+@Serializable
+data class CompanySummaryDto(
+    @SerialName("id") val id: String,
+    @SerialName("name") val name: String,
+    @SerialName("type") val type: List<String> = emptyList(),
+)

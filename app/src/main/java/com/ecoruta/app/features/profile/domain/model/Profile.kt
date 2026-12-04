@@ -16,6 +16,11 @@ data class Profile(
     val ecoPoints: Int = 0,
     val photoUrl: String? = null,
     val phone: String? = null,
+    val recyclerAssociation: String? = null,
+    val recyclerCompanyId: String? = null,
+    val recyclerCompanyName: String? = null,
+    val recyclerStatus: String? = null,
+    val recyclerIdDocumentUrl: String? = null,
 )
 
 // Resumen ligero de roles de un usuario para operaciones de conmutación
@@ -23,4 +28,11 @@ data class UserRolesSummary(
     val activeRole: UserRole,
     val approvedRoles: Set<UserRole> = setOf(activeRole),
     val pendingRoles: Set<UserRole> = emptySet(),
+)
+
+// Empresa gestora aprobada y activa disponible para vinculación de recicladores
+data class ApprovedCompany(
+    val id: String,
+    val name: String,
+    val type: String,
 )
