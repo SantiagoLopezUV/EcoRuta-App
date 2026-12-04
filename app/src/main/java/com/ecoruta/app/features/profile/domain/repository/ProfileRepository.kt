@@ -3,6 +3,7 @@ package com.ecoruta.app.features.profile.domain.repository
 // Contrato de dominio para gestión de perfiles y conmutación de roles
 // Declaración abstracta de operaciones de lectura, cambio de rol y radicación de solicitudes
 
+import com.ecoruta.app.features.profile.domain.model.ApprovedCompany
 import com.ecoruta.app.features.profile.domain.model.Profile
 import com.ecoruta.app.features.profile.domain.model.UserRole
 import com.ecoruta.app.features.profile.domain.model.UserRolesSummary
@@ -23,6 +24,18 @@ interface ProfileRepository {
     // Conmuta el rol activo en sesión ejecutando el RPC 'switch_active_role' en Supabase
     suspend fun switchActiveRole(role: UserRole): Result<Unit>
 
+    // Consulta las empresas gestoras aprobadas y activas, con filtro opcional por nombre
+    suspend fun getApprovedCompanies(query: String = ""): Result<List<ApprovedCompany>>
+
+    // Actualiza los datos editables del reciclador en profiles y recyclers, con subida opcional de cédula en PDF
+    suspend fun updateRecyclerProfile(
+        fullName: String,
+        phone: String,
+        associationName: String?,
+        idDocumentBytes: ByteArray? = null,
+        idDocumentFileName: String? = null,
+    ): Result<Profile>
+
     // Radica una nueva solicitud para postularse como reciclador de oficio
     suspend fun submitRecyclerRoleRequest(
         phone: String,
@@ -41,4 +54,7 @@ interface ProfileRepository {
 
     // Sube una nueva fotografía de avatar a Supabase Storage y actualiza el perfil
     suspend fun updateAvatar(imageBytes: ByteArray, extension: String = "jpg"): Result<String>
+
+    // Elimina la referencia de la fotografía de avatar en el perfil del usuario autenticado
+    suspend fun removeAvatar(): Result<Unit>
 }

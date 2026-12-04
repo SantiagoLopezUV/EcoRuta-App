@@ -18,6 +18,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.ecoruta.app.R
+import com.ecoruta.app.core.ui.components.EcoErrorMessage
 import com.ecoruta.app.core.ui.components.EcoPdfField
 import com.ecoruta.app.core.ui.components.EcoTextField
 import com.ecoruta.app.core.ui.components.PickedDocument
@@ -77,13 +78,14 @@ fun RecyclerEditProfileScreen(state: RecyclerEditProfileUiState, actions: Recycl
             EcoPdfField(
                 label = stringResource(R.string.recycler_edit_profile_document_label),
                 hint = stringResource(R.string.recycler_application_document_pdf_hint),
-                fileName = state.idDocument?.name,
+                fileName = state.idDocument?.name ?: state.existingDocumentName,
                 onPickClick = { if (isEditable) actions.onPickDocument() },
                 onRemove = { if (isEditable) actions.onDocumentRemoved() },
                 errorMessage = state.documentErrorRes?.let { stringResource(it) },
             )
             Text(stringResource(R.string.recycler_edit_profile_document_hint), style = EcoTextStyles.Subtitle, color = EcoTitle)
         }
+        state.saveErrorRes?.let { EcoErrorMessage(text = stringResource(it)) }
     }
 }
 

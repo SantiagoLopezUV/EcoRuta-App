@@ -33,6 +33,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.ecoruta.app.R
+import com.ecoruta.app.core.ui.components.EcoErrorMessage
 import com.ecoruta.app.core.ui.components.EcoPdfField
 import com.ecoruta.app.core.ui.components.EcoPrimaryButton
 import com.ecoruta.app.core.ui.components.EcoSecondaryButton
@@ -141,6 +142,7 @@ fun RecyclerRegistrationFormScreen(
                 RecyclerPhoneField(state = state, actions = actions, onDone = { focusManager.clearFocus() })
                 RecyclerIdDocumentField(state = state, actions = actions)
             }
+            state.submitErrorRes?.let { EcoErrorMessage(text = stringResource(it)) }
         }
         if (isIndependent) {
             Row(
@@ -224,6 +226,7 @@ fun RecyclerEmailConfirmationScreen(
         showBrand = false,
         modifier = modifier,
         bottomActions = {
+            EcoPrimaryButton(text = stringResource(R.string.registration_go_to_login), onClick = onExit)
             // Mientras se reenvía el enlace se muestra en gris y no se puede volver a tocar
             if (resendStatus == ResendLinkStatus.SENDING) {
                 Text(stringResource(R.string.registration_resending_link), style = EcoTextStyles.LinkText, color = EcoSubtitle)

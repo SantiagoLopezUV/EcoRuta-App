@@ -1,5 +1,6 @@
 package com.ecoruta.app.core.testing
 
+import com.ecoruta.app.features.profile.domain.model.ApprovedCompany
 import com.ecoruta.app.features.profile.domain.model.Profile
 import com.ecoruta.app.features.profile.domain.model.UserRole
 import com.ecoruta.app.features.profile.domain.model.UserRolesSummary
@@ -27,11 +28,36 @@ class FakeProfileRepository : ProfileRepository {
         phone = "3151234567",
     )
 
+    // Empresas gestoras aprobadas simuladas para la búsqueda en pruebas
+    var approvedCompanies: List<ApprovedCompany> = listOf(
+        ApprovedCompany(
+            id = "11111111-1111-1111-1111-111111111111",
+            name = "Asorecicladores del Valle",
+            type = "Reciclaje",
+        ),
+        ApprovedCompany(
+            id = "22222222-2222-2222-2222-222222222222",
+            name = "Cooperativa EcoVida Tuluá",
+            type = "Reciclaje · Aseo",
+        ),
+    )
+
     // Listas en memoria para registrar las llamadas realizadas y verificar los argumentos enviados en las pruebas
     val switchedRoles = mutableListOf<UserRole>()
     val recyclerRequests = mutableListOf<RecyclerRequestRecord>()
     val businessRequests = mutableListOf<BusinessRequestRecord>()
     val uploadedAvatars = mutableListOf<ByteArray>()
+    val recyclerProfileUpdates = mutableListOf<RecyclerProfileUpdateRecord>()
+    var avatarRemovalCount: Int = 0
+
+    // Registro estructurado de actualizaciones del perfil del reciclador
+    data class RecyclerProfileUpdateRecord(
+        val fullName: String,
+        val phone: String,
+        val associationName: String?,
+        val idDocumentFileName: String?,
+        val idDocumentBytesSize: Int?,
+    )
 
     // Registro estructurado para guardar las solicitudes de reciclador recibidas
     data class RecyclerRequestRecord(
@@ -129,5 +155,52 @@ class FakeProfileRepository : ProfileRepository {
         val generatedUrl = "https://supabase.co/storage/v1/object/public/avatars/${currentProfile.id}/avatar.$extension"
         currentProfile = currentProfile.copy(photoUrl = generatedUrl)
         generatedUrl
+    }
+
+    // Limpia la foto de perfil en memoria
+    override suspend fun removeAvatar(): Result<Unit> = result {
+        avatarRemovalCount += 1
+        currentProfile = currentProfile.copy(photoUrl = null)
+    }
+
+    // Filtra las empresas aprobadas configuradas en memoria
+    override suspend fun getApprovedCompanies(query: String): Result<List<ApprovedCompany>> = result {
+        val clean = query.trim()
+        if (clean.isEmpty()) {
+            approvedCompanies
+        } else {
+            approvedCompanies.filter { it.name.contains(clean, ignoreCase = true) }
+        }
+    }
+
+    // Actualiza en memoria los datos editables del reciclador y simula subida de cédula en PDF
+    override suspend fun updateRecyclerProfile(
+        fullName: String,
+        phone: String,
+        associationName: String?,
+        idDocumentBytes: ByteArray?,
+        idDocumentFileName: String?,
+    ): Result<Profile> = result {
+        recyclerProfileUpdates.add(
+            RecyclerProfileUpdateRecord(
+                fullName = fullName,
+                phone = phone,
+                associationName = associationName,
+                idDocumentFileName = idDocumentFileName,
+                idDocumentBytesSize = idDocumentBytes?.size,
+            ),
+        )
+        val updatedPdfUrl = if (idDocumentBytes != null && !idDocumentFileName.isNullOrBlank()) {
+            "https://supabase.co/storage/v1/object/public/institutional-docs/${currentProfile.id}/$idDocumentFileName"
+        } else {
+            currentProfile.recyclerIdDocumentUrl
+        }
+        currentProfile = currentProfile.copy(
+            fullName = fullName,
+            phone = phone,
+            recyclerAssociation = associationName,
+            recyclerIdDocumentUrl = updatedPdfUrl,
+        )
+        currentProfile
     }
 }

@@ -35,9 +35,11 @@ class FakeAuthRepository : AuthRepository {
     val emailLinkRequests = mutableListOf<String>()
     val uploadedDocuments = mutableListOf<Pair<String, ByteArray>>()
     val recyclerRoleRequests = mutableListOf<String>()
+    val recyclerRegistrations = mutableListOf<RecyclerRegistration>()
     val completedRecyclerRegistrations = mutableListOf<String>()
     val businessRoleRequests = mutableListOf<String>()
     val resentSignUpConfirmationEmails = mutableListOf<String>()
+    var signOutCount: Int = 0
 
     private val accounts = mutableMapOf<String, StoredAccount>()
     private val session = MutableStateFlow<AuthSession>(AuthSession.Unauthenticated)
@@ -80,7 +82,10 @@ class FakeAuthRepository : AuthRepository {
         result { googleSession(idToken) }
 
     override suspend fun signOut(): Result<Unit> =
-        result { session.value = AuthSession.Unauthenticated }
+        result {
+            signOutCount += 1
+            session.value = AuthSession.Unauthenticated
+        }
 
     override suspend fun getCurrentUser(): UserAccount? =
         (session.value as? AuthSession.Authenticated)?.user
@@ -144,7 +149,11 @@ class FakeAuthRepository : AuthRepository {
         result { register(registration.email, registration.password, registration.fullName) }
 
     override suspend fun signUpRecycler(registration: RecyclerRegistration): Result<UserAccount> =
-        result { register(registration.email, registration.password, registration.fullName) }
+        result {
+            val account = register(registration.email, registration.password, registration.fullName)
+            recyclerRegistrations += registration
+            account
+        }
 
     // Completa o actualiza los datos del reciclador en estado pendiente
     override suspend fun completeRecyclerRegistration(

@@ -695,6 +695,7 @@ fun SelectedCompanyScreen(
     onChangeCompany: () -> Unit,
     onComplete: () -> Unit,
     onBack: () -> Unit,
+    @StringRes submitErrorRes: Int? = null,
 ) {
     RegistrationLayout(
         stepLabel = stringResource(R.string.recycler_flow_registration),
@@ -717,6 +718,7 @@ fun SelectedCompanyScreen(
             Icon(painterResource(R.drawable.ic_alert_circle), contentDescription = null, tint = EcoGreenSecondary, modifier = Modifier.size(20.dp))
             Text(stringResource(R.string.recycler_company_must_activate), style = EcoTextStyles.Subtitle, color = EcoTitle)
         }
+        submitErrorRes?.let { EcoErrorMessage(text = stringResource(it)) }
         CenteredBrand(Modifier.padding(top = 48.dp))
     }
 }

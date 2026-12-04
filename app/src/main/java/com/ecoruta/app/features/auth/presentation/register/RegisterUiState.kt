@@ -7,6 +7,7 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import com.ecoruta.app.R
 import com.ecoruta.app.core.ui.components.PickedDocument
+import com.ecoruta.app.features.profile.presentation.Company
 
 // Tipos de documento de identidad disponibles en el formulario de registro
 enum class DocumentType(val code: String) {
@@ -67,7 +68,14 @@ data class RecyclerRegistrationUiState(
     @StringRes val documentErrorRes: Int? = null,
     @StringRes val idDocumentErrorRes: Int? = null,
     @StringRes val phoneErrorRes: Int? = null,
+    @StringRes val submitErrorRes: Int? = null,
     val isCreatingAccount: Boolean = false,
+    val resendStatus: ResendLinkStatus = ResendLinkStatus.IDLE,
+    val companyQuery: String = "",
+    val companyResults: List<Company> = emptyList(),
+    val selectedCompany: Company? = null,
+    val isSearchingCompanies: Boolean = false,
+    @StringRes val companySearchErrorRes: Int? = null,
 )
 
 typealias RegisterUiState = CitizenRegistrationUiState

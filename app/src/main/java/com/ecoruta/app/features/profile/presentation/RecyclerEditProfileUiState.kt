@@ -13,9 +13,11 @@ data class RecyclerEditProfileUiState(
     val association: String = "",
     val linkedCompany: String? = null,
     val idDocument: PickedDocument? = null,
+    val existingDocumentName: String? = null,
     @StringRes val fullNameErrorRes: Int? = null,
     @StringRes val phoneErrorRes: Int? = null,
     @StringRes val documentErrorRes: Int? = null,
+    @StringRes val saveErrorRes: Int? = null,
     val isSaving: Boolean = false,
     val isSaved: Boolean = false,
 ) {
