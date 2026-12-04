@@ -82,13 +82,13 @@ class ProfileRepositoryImpl @Inject constructor(
             }
         }
 
-        // Obtiene los roles aprobados y los que se encuentran pendientes de moderación
-        val approvedRoles = getActiveRoles().getOrDefault(setOf(UserRole.CIUDADANO))
-        val pendingRoles = getPendingRoles().getOrDefault(emptySet())
-
         // Determina el rol activo prefiriendo active_role y usando role_code como respaldo
         val rawActive = profileDto.activeRole ?: profileDto.roleCode ?: "citizen"
         val activeRole = UserRole.fromCode(rawActive)
+
+        // Obtiene los roles aprobados y los que se encuentran pendientes de moderación
+        val approvedRoles = getActiveRoles().getOrDefault(setOf(activeRole))
+        val pendingRoles = getPendingRoles().getOrDefault(emptySet())
 
         val resolvedPhone = if (activeRole == UserRole.RECICLADOR) {
             recyclerDto?.phone?.takeIf { it.isNotBlank() }
@@ -149,8 +149,6 @@ class ProfileRepositoryImpl @Inject constructor(
                 result.add(UserRole.CIUDADANO)
             }
         }
-        // Todo usuario registrado en el sistema cuenta con el rol base de ciudadano
-        result.add(UserRole.CIUDADANO)
         result
     }
 
