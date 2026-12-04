@@ -14,7 +14,7 @@ import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.exceptions.RestException
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.postgrest.postgrest
-import io.ktor.client.engine.cio.CIO
+import io.ktor.client.engine.okhttp.OkHttp
 import java.net.URI
 import java.util.UUID
 import kotlin.random.Random
@@ -267,7 +267,7 @@ class RlsAccessLiveIntegrationTest {
         supabaseUrl = BuildConfig.SUPABASE_URL,
         supabaseKey = BuildConfig.SUPABASE_ANON_KEY,
     ) {
-        httpEngine = CIO.create()
+        httpEngine = OkHttp.create()
         install(Auth) {
             sessionManager = MemorySessionManager()
             codeVerifierCache = MemoryCodeVerifierCache()
