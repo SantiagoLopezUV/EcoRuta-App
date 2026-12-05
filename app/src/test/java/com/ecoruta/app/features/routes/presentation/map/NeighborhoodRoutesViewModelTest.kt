@@ -3,6 +3,9 @@ package com.ecoruta.app.features.routes.presentation.map
 import com.ecoruta.app.core.testing.FakeNeighborhoodRouteRepository
 import com.ecoruta.app.core.testing.MainDispatcherRule
 import com.ecoruta.app.features.routes.domain.model.NeighborhoodRoute
+import com.ecoruta.app.features.routes.domain.model.ProximityRadarConfig
+import com.ecoruta.app.features.routes.domain.model.RouteLiveUpdate
+import com.ecoruta.app.features.routes.domain.model.RouteTrackingStatus
 import com.ecoruta.app.features.routes.domain.repository.NeighborhoodRouteRepository
 import java.util.Calendar
 import kotlinx.coroutines.CompletableDeferred
@@ -177,6 +180,67 @@ class NeighborhoodRoutesViewModelTest {
 
         val state = viewModel.uiState.value as RouteUiState.Loaded
         assertEquals(listOf(Calendar.SATURDAY, Calendar.SUNDAY), state.route.days)
+    }
+
+    @Test
+    fun setNeighborhood_mapsOrderedStopsAndActiveRadarOverlay() = runTest {
+        fakeRepository.radarConfigs["la-esperanza"] = ProximityRadarConfig(
+            neighborhoodId = "la-esperanza",
+            neighborhoodName = "La Esperanza",
+            radiusMeters = 700,
+            notificationsEnabled = true,
+            referenceLatitude = 4.0790,
+            referenceLongitude = -76.2020,
+        )
+
+        viewModel.setNeighborhood("la-esperanza")
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value as RouteUiState.Loaded
+        assertEquals(2, state.route.stops.size)
+        assertEquals(1, state.route.stops.first().sequenceOrder)
+        assertEquals(700, state.route.radarRadiusMeters)
+        assertEquals(4.0790 to -76.2020, state.route.radarCenter)
+    }
+
+    @Test
+    fun liveUpdate_updatesTruckLocationAndStatusInRealTime() = runTest {
+        viewModel.setNeighborhood("la-esperanza")
+        advanceUntilIdle()
+
+        fakeRepository.liveUpdatesFlow.emit(
+            RouteLiveUpdate(
+                routeId = "route-la-esperanza",
+                status = RouteTrackingStatus.EN_CURSO,
+                currentTruckLocation = 4.0785 to -76.2025,
+            ),
+        )
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value as RouteUiState.Loaded
+        assertEquals(RouteLiveStatus.EN_CURSO, state.route.liveStatus)
+        assertEquals(4.0785 to -76.2025, state.route.truckLocation)
+    }
+
+    @Test
+    fun refreshRadar_updatesGeofenceRadiusAfterReturningFromRadarScreen() = runTest {
+        viewModel.setNeighborhood("la-esperanza")
+        advanceUntilIdle()
+
+        fakeRepository.radarConfigs["la-esperanza"] = ProximityRadarConfig(
+            neighborhoodId = "la-esperanza",
+            neighborhoodName = "La Esperanza",
+            radiusMeters = 900,
+            notificationsEnabled = true,
+            referenceLatitude = 4.0780,
+            referenceLongitude = -76.2030,
+        )
+        viewModel.refreshRadar()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value as RouteUiState.Loaded
+        assertEquals(900, state.route.radarRadiusMeters)
+        assertEquals(4.0780 to -76.2030, state.route.radarCenter)
     }
 
     // Envuelve el fake compartido para simular barrios sin ruta, suspensiones y días personalizados
