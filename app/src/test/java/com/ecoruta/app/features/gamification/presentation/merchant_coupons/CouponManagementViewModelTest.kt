@@ -6,6 +6,8 @@ import androidx.lifecycle.SavedStateHandle
 import com.ecoruta.app.core.testing.FakeGamificationRepository
 import com.ecoruta.app.core.testing.FakeProfileRepository
 import com.ecoruta.app.core.testing.MainDispatcherRule
+import com.ecoruta.app.features.gamification.domain.model.BenefitCoupon
+import com.ecoruta.app.features.gamification.domain.repository.GamificationRepository
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -31,6 +33,30 @@ class CouponManagementViewModelTest {
     fun setUp() {
         fakeGamificationRepository = FakeGamificationRepository()
         fakeProfileRepository = FakeProfileRepository()
+    }
+
+    // Simula el rechazo del backend al crear cupones, por ejemplo cuando el comercio no está aprobado
+    private class RejectingCreateRepository(
+        private val delegate: FakeGamificationRepository,
+        private val failure: Throwable,
+    ) : GamificationRepository by delegate {
+        override suspend fun createCoupon(
+            title: String,
+            pointsCost: Int,
+            quantityAvailable: Int,
+            validUntilMillis: Long?,
+            category: String,
+            description: String,
+        ): Result<BenefitCoupon> = Result.failure(failure)
+    }
+
+    // Llena el formulario con datos válidos para crear un cupón
+    private fun fillValidForm(viewModel: CouponManagementViewModel) {
+        viewModel.onTitleChange("Descuento 15%")
+        viewModel.onDescriptionChange("Solo en frutas y verduras")
+        viewModel.onPointsChange("400")
+        viewModel.onQuantityChange("10")
+        viewModel.onDateChange(System.currentTimeMillis() + 86_400_000L)
     }
 
     private fun createViewModel(couponId: String? = null): CouponManagementViewModel {
@@ -187,5 +213,156 @@ class CouponManagementViewModelTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.formState.value.isCouponMissing)
+    }
+
+    @Test
+    fun loadCoupons_whileLoading_showsLoading() = runTest {
+        val viewModel = createViewModel()
+
+        assertTrue(viewModel.couponsState.value.isLoading)
+        advanceUntilIdle()
+        assertFalse(viewModel.couponsState.value.isLoading)
+    }
+
+    @Test
+    fun submit_withEmptyForm_marksEveryRequiredField() = runTest {
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onSubmit()
+
+        assertEquals(MerchantCouponField.entries.toSet(), viewModel.formState.value.invalidFields)
+        assertFalse(viewModel.formState.value.isSaving)
+        assertEquals(0, fakeGamificationRepository.createCalls.size)
+    }
+
+    @Test
+    fun submit_withBlankDescription_setsInvalidField() = runTest {
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        fillValidForm(viewModel)
+        viewModel.onDescriptionChange("   ")
+
+        viewModel.onSubmit()
+
+        assertEquals(setOf(MerchantCouponField.DESCRIPTION), viewModel.formState.value.invalidFields)
+        assertEquals(0, fakeGamificationRepository.createCalls.size)
+    }
+
+    @Test
+    fun submit_withZeroQuantity_setsInvalidField() = runTest {
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        fillValidForm(viewModel)
+        viewModel.onQuantityChange("0")
+
+        viewModel.onSubmit()
+
+        assertEquals(setOf(MerchantCouponField.QUANTITY), viewModel.formState.value.invalidFields)
+    }
+
+    @Test
+    fun submit_withNonNumericPoints_setsInvalidField() = runTest {
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        fillValidForm(viewModel)
+        viewModel.onPointsChange("cien")
+
+        viewModel.onSubmit()
+
+        assertEquals(setOf(MerchantCouponField.POINTS), viewModel.formState.value.invalidFields)
+    }
+
+    @Test
+    fun submit_withoutDate_setsInvalidField() = runTest {
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        fillValidForm(viewModel)
+        viewModel.onDateChange(null)
+
+        viewModel.onSubmit()
+
+        assertEquals(setOf(MerchantCouponField.VALID_UNTIL), viewModel.formState.value.invalidFields)
+    }
+
+    @Test
+    fun onFieldChange_clearsOnlyThatFieldError() = runTest {
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        viewModel.onSubmit()
+
+        viewModel.onTitleChange("Nuevo título")
+
+        val invalid = viewModel.formState.value.invalidFields
+        assertFalse(MerchantCouponField.TITLE in invalid)
+        assertTrue(MerchantCouponField.DESCRIPTION in invalid)
+    }
+
+    @Test
+    fun submit_whileSaving_showsSavingFlag() = runTest {
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        fillValidForm(viewModel)
+
+        viewModel.onSubmit()
+
+        assertTrue(viewModel.formState.value.isSaving)
+        advanceUntilIdle()
+        assertFalse(viewModel.formState.value.isSaving)
+    }
+
+    @Test
+    fun submit_onSaveFailure_setsErrorWithoutPublishing() = runTest {
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        fillValidForm(viewModel)
+        fakeGamificationRepository.error = RuntimeException("Network error")
+
+        var successCalled = false
+        viewModel.onSubmit(onSuccess = { successCalled = true })
+        advanceUntilIdle()
+
+        val form = viewModel.formState.value
+        assertTrue(form.hasError)
+        assertFalse(form.isSaving)
+        assertFalse(successCalled)
+        assertNull(viewModel.publishedState.value.coupon)
+        assertEquals("Descuento 15%", form.title)
+    }
+
+    @Test
+    fun submit_unapprovedBusiness_isRejectedWithoutPublishing() = runTest {
+        val rejecting = RejectingCreateRepository(
+            fakeGamificationRepository,
+            IllegalStateException("El comercio no está aprobado para publicar cupones"),
+        )
+        val viewModel = CouponManagementViewModel(SavedStateHandle(), rejecting, fakeProfileRepository)
+        advanceUntilIdle()
+        val couponsBefore = fakeGamificationRepository.coupons.size
+        fillValidForm(viewModel)
+
+        var successCalled = false
+        viewModel.onSubmit(onSuccess = { successCalled = true })
+        advanceUntilIdle()
+
+        assertTrue(viewModel.formState.value.hasError)
+        assertFalse(successCalled)
+        assertNull(viewModel.publishedState.value.coupon)
+        assertEquals(couponsBefore, fakeGamificationRepository.coupons.size)
+    }
+
+    @Test
+    fun editMode_onSaveFailure_setsError() = runTest {
+        val viewModel = createViewModel(couponId = "CPN-01")
+        advanceUntilIdle()
+        viewModel.onDateChange(System.currentTimeMillis() + 86_400_000L)
+        fakeGamificationRepository.error = RuntimeException("Network error")
+
+        viewModel.onSubmit()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.formState.value.hasError)
+        assertFalse(viewModel.formState.value.isSaving)
+        assertEquals(0, fakeGamificationRepository.updateCalls.size)
     }
 }
