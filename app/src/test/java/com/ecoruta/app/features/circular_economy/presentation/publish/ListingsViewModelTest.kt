@@ -465,4 +465,129 @@ class ListingsViewModelTest {
         assertEquals("Error al cancelar en Supabase", errorMsg)
         assertFalse(viewModel.isCancelling.value)
     }
+
+    @Test
+    fun publish_emptyForm_setsVolumeAndAddressErrorsWithoutCreating() = runTest {
+        viewModel = ListingsViewModel(fakeCircularEconomyRepository, fakeProfileRepository)
+        advanceUntilIdle()
+        val initialCount = fakeCircularEconomyRepository.listings.size
+
+        viewModel.publish()
+        advanceUntilIdle()
+
+        val form = viewModel.publishState.value
+        assertEquals(R.string.recycling_volume_required, form.volumeError)
+        assertEquals(R.string.recycling_address_required, form.addressError)
+        assertNull(form.otherMaterialError)
+        assertFalse(form.isPublishing)
+        assertEquals(initialCount, fakeCircularEconomyRepository.listings.size)
+    }
+
+    @Test
+    fun publish_blankAddressWithSpaces_setsAddressError() = runTest {
+        viewModel = ListingsViewModel(fakeCircularEconomyRepository, fakeProfileRepository)
+        advanceUntilIdle()
+
+        viewModel.onVolumeSelected(MaterialVolume.BOLSA_PEQUENA)
+        viewModel.onAddressChange("   ")
+        viewModel.publish()
+
+        assertEquals(R.string.recycling_address_required, viewModel.publishState.value.addressError)
+    }
+
+    @Test
+    fun onFieldChange_clearsThatFieldError() = runTest {
+        viewModel = ListingsViewModel(fakeCircularEconomyRepository, fakeProfileRepository)
+        advanceUntilIdle()
+        viewModel.onMaterialSelected(MaterialType.OTRO)
+        viewModel.publish()
+
+        viewModel.onVolumeSelected(MaterialVolume.BOLSA_GRANDE)
+        viewModel.onAddressChange("Calle 5 #3-10")
+        viewModel.onOtherMaterialChange("Chatarra")
+
+        val form = viewModel.publishState.value
+        assertNull(form.volumeError)
+        assertNull(form.addressError)
+        assertNull(form.otherMaterialError)
+    }
+
+    @Test
+    fun onMaterialSelected_notOther_clearsOtherMaterialText() = runTest {
+        viewModel = ListingsViewModel(fakeCircularEconomyRepository, fakeProfileRepository)
+        advanceUntilIdle()
+
+        viewModel.onMaterialSelected(MaterialType.OTRO)
+        viewModel.onOtherMaterialChange("Chatarra")
+        viewModel.onMaterialSelected(MaterialType.VIDRIO)
+
+        assertEquals("", viewModel.publishState.value.otherMaterial)
+    }
+
+    @Test
+    fun publish_whilePublishing_showsPublishingFlag() = runTest {
+        viewModel = ListingsViewModel(fakeCircularEconomyRepository, fakeProfileRepository)
+        advanceUntilIdle()
+        viewModel.onVolumeSelected(MaterialVolume.BOLSA_GRANDE)
+        viewModel.onAddressChange("Carrera 20 #15-30")
+
+        viewModel.publish()
+
+        assertTrue(viewModel.publishState.value.isPublishing)
+        assertNull(viewModel.publishState.value.generalError)
+        advanceUntilIdle()
+        assertFalse(viewModel.publishState.value.isPublishing)
+    }
+
+    @Test
+    fun publish_success_resetsForm() = runTest {
+        viewModel = ListingsViewModel(fakeCircularEconomyRepository, fakeProfileRepository)
+        advanceUntilIdle()
+        viewModel.onMaterialSelected(MaterialType.VIDRIO)
+        viewModel.onVolumeSelected(MaterialVolume.VOLUMINOSO)
+        viewModel.onAddressChange("Carrera 20 #15-30")
+
+        viewModel.publish()
+        advanceUntilIdle()
+
+        assertEquals(PublishMaterialUiState(), viewModel.publishState.value)
+    }
+
+    @Test
+    fun publish_otherMaterial_sendsTrimmedName() = runTest {
+        viewModel = ListingsViewModel(fakeCircularEconomyRepository, fakeProfileRepository)
+        advanceUntilIdle()
+        viewModel.onMaterialSelected(MaterialType.OTRO)
+        viewModel.onOtherMaterialChange("  Chatarra  ")
+        viewModel.onVolumeSelected(MaterialVolume.BOLSA_PEQUENA)
+        viewModel.onAddressChange("  Calle 9 #4-12  ")
+
+        viewModel.publish()
+        advanceUntilIdle()
+
+        val created = fakeCircularEconomyRepository.listings.first()
+        assertEquals("Chatarra", created.material)
+        assertEquals("Chatarra", created.otherMaterial)
+        assertEquals("Calle 9 #4-12", created.address)
+    }
+
+    @Test
+    fun publish_repositoryError_keepsFormForRetry() = runTest {
+        viewModel = ListingsViewModel(fakeCircularEconomyRepository, fakeProfileRepository)
+        advanceUntilIdle()
+        fakeCircularEconomyRepository.error = RuntimeException("Fallo en base de datos")
+        viewModel.onMaterialSelected(MaterialType.CARTON)
+        viewModel.onVolumeSelected(MaterialVolume.BOLSA_GRANDE)
+        viewModel.onAddressChange("Carrera 20 #15-30")
+
+        viewModel.publish()
+        advanceUntilIdle()
+        fakeCircularEconomyRepository.error = null
+        viewModel.publish()
+        advanceUntilIdle()
+
+        assertNull(viewModel.publishState.value.generalError)
+        assertEquals("CARTON", fakeCircularEconomyRepository.listings.first().material)
+        assertEquals("Carrera 20 #15-30", fakeCircularEconomyRepository.listings.first().address)
+    }
 }
