@@ -157,4 +157,117 @@ class RecyclerScannerViewModelTest {
         assertNull(viewModel.state.value.pointsAwarded)
         assertFalse(viewModel.state.value.isSubmitting)
     }
+
+    @Test
+    fun confirmDelivery_whileValidating_showsSubmitting() = runTest {
+        viewModel.onDeliverySelected(delivery = null, pickupId = "PKP-LOAD")
+        viewModel.onQrScanned("ECO-PKP-LOAD")
+        viewModel.confirmDelivery(latitude = 4.0847, longitude = -76.1953)
+
+        assertTrue(viewModel.state.value.isSubmitting)
+        assertFalse(viewModel.state.value.validationCompleted)
+
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isSubmitting)
+        assertTrue(viewModel.state.value.validationCompleted)
+    }
+
+    @Test
+    fun confirmDelivery_doubleTap_validatesOnlyOnce() = runTest {
+        viewModel.onDeliverySelected(delivery = null, pickupId = "PKP-TWICE")
+        viewModel.onQrScanned("ECO-PKP-TWICE")
+        viewModel.onVolumeSelected(DeliveredVolume.LARGE_BAG)
+        viewModel.confirmDelivery(latitude = 4.0847, longitude = -76.1953)
+        viewModel.confirmDelivery(latitude = 4.0847, longitude = -76.1953)
+        advanceUntilIdle()
+
+        assertEquals(ScanResult.Completed, viewModel.state.value.result)
+        assertEquals(20, viewModel.state.value.pointsAwarded)
+    }
+
+    @Test
+    fun confirmDelivery_withoutScannedCode_failsWithoutCrediting() = runTest {
+        viewModel.onDeliverySelected(delivery = null, pickupId = "PKP-NOQR")
+        viewModel.confirmDelivery(latitude = 4.0847, longitude = -76.1953)
+        advanceUntilIdle()
+
+        val result = viewModel.state.value.result
+        assertTrue(result is ScanResult.Failed)
+        assertEquals("El código QR escaneado es inválido.", (result as ScanResult.Failed).errorMessage)
+        assertNull(viewModel.state.value.pointsAwarded)
+        assertFalse("PKP-NOQR" in fakeRepository.completedPickupIds)
+    }
+
+    @Test
+    fun onQrScanned_blankCode_isIgnored() = runTest {
+        viewModel.onQrScanned("ECO-PKP-FIRST")
+        viewModel.onQrScanned("   ")
+
+        assertEquals("ECO-PKP-FIRST", viewModel.state.value.scannedCode)
+    }
+
+    @Test
+    fun confirmDelivery_usesLastCapturedLocation() = runTest {
+        fakeRepository.pickupLocation = 4.0847 to -76.1953
+        viewModel.onDeliverySelected(delivery = null, pickupId = "PKP-GPS")
+        viewModel.onQrScanned("ECO-PKP-GPS")
+        viewModel.onLocationCaptured(4.0848, -76.1954)
+        viewModel.confirmDelivery()
+        advanceUntilIdle()
+
+        assertEquals(ScanResult.Completed, viewModel.state.value.result)
+        assertEquals(4.0848, viewModel.state.value.latitude!!, 0.0)
+    }
+
+    @Test
+    fun confirmDelivery_networkError_failsWithoutReasonsAndNoPoints() = runTest {
+        fakeRepository.validationError = RuntimeException("Unable to resolve host")
+        viewModel.onDeliverySelected(delivery = null, pickupId = "PKP-NET")
+        viewModel.onQrScanned("ECO-PKP-NET")
+        viewModel.confirmDelivery(latitude = 4.0847, longitude = -76.1953)
+        advanceUntilIdle()
+
+        val result = viewModel.state.value.result
+        assertTrue(result is ScanResult.Failed)
+        assertTrue((result as ScanResult.Failed).reasons.isEmpty())
+        assertNull(viewModel.state.value.pointsAwarded)
+        assertFalse(viewModel.state.value.isSubmitting)
+    }
+
+    @Test
+    fun confirmDelivery_rejectedScenarios_doNotCreditPickup() = runTest {
+        fakeRepository.qrExpired = true
+        viewModel.onDeliverySelected(delivery = null, pickupId = "PKP-EXPIRED")
+        viewModel.onQrScanned("ECO-PKP-EXPIRED")
+        viewModel.confirmDelivery(latitude = 4.0847, longitude = -76.1953)
+        advanceUntilIdle()
+        assertFalse("PKP-EXPIRED" in fakeRepository.completedPickupIds)
+
+        fakeRepository.qrExpired = false
+        fakeRepository.pickupLocation = 4.0847 to -76.1953
+        viewModel.onDeliverySelected(delivery = null, pickupId = "PKP-TOOFAR")
+        viewModel.onQrScanned("ECO-PKP-TOOFAR")
+        viewModel.confirmDelivery(latitude = 4.0950, longitude = -76.2100)
+        advanceUntilIdle()
+        assertFalse("PKP-TOOFAR" in fakeRepository.completedPickupIds)
+        assertNull(viewModel.state.value.pointsAwarded)
+    }
+
+    @Test
+    fun onDeliverySelected_clearsPreviousScanResult() = runTest {
+        viewModel.onDeliverySelected(delivery = null, pickupId = "PKP-OLD")
+        viewModel.onQrScanned("ECO-PKP-OLD")
+        viewModel.confirmDelivery(latitude = 4.0847, longitude = -76.1953)
+        advanceUntilIdle()
+        assertEquals(10 * 2, viewModel.state.value.pointsAwarded)
+
+        viewModel.onDeliverySelected(delivery = null, pickupId = "PKP-NEXT")
+
+        val state = viewModel.state.value
+        assertEquals("PKP-NEXT", state.pickupId)
+        assertNull(state.scannedCode)
+        assertNull(state.pointsAwarded)
+        assertNull(state.resultMessage)
+        assertFalse(state.validationCompleted)
+    }
 }
