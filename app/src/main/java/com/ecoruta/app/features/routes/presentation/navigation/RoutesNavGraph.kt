@@ -1,14 +1,12 @@
 package com.ecoruta.app.features.routes.presentation.navigation
 
-// Subgrafo de navegación para inicio ciudadano, rutas por barrio, radar y notificaciones
-// Gestiona el acceso público y autenticado a los horarios de recolección y alertas
+// Subgrafo de navegación para inicio ciudadano, selección real de barrios, rutas en mapa real,
+// radar de proximidad persistente y notificaciones
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -19,6 +17,7 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.ecoruta.app.R
+import com.ecoruta.app.core.common.utils.getCurrentCoordinates
 import com.ecoruta.app.core.navigation.EcoRutaDestination
 import com.ecoruta.app.core.navigation.components.CitizenTab
 import com.ecoruta.app.core.navigation.goToPublicHomeAfterSignOut
@@ -30,11 +29,10 @@ import com.ecoruta.app.features.routes.presentation.map.AppNotification
 import com.ecoruta.app.features.routes.presentation.map.GuestNotificationsScreen
 import com.ecoruta.app.features.routes.presentation.map.HomeActions
 import com.ecoruta.app.features.routes.presentation.map.HomeScreen
-import com.ecoruta.app.features.routes.presentation.map.Neighborhood
+import com.ecoruta.app.features.routes.presentation.map.NeighborhoodRoutesViewModel
 import com.ecoruta.app.features.routes.presentation.map.NeighborhoodSelectionActions
 import com.ecoruta.app.features.routes.presentation.map.NeighborhoodSelectionScreen
-import com.ecoruta.app.features.routes.presentation.map.NeighborhoodSelectionUiState
-import com.ecoruta.app.features.routes.presentation.map.NeighborhoodRoutesViewModel
+import com.ecoruta.app.features.routes.presentation.map.NeighborhoodSelectionViewModel
 import com.ecoruta.app.features.routes.presentation.map.NotificationKind
 import com.ecoruta.app.features.routes.presentation.map.NotificationsActions
 import com.ecoruta.app.features.routes.presentation.map.NotificationsScreen
@@ -47,24 +45,20 @@ import com.ecoruta.app.features.routes.presentation.radar.ProximityAlertScreen
 import com.ecoruta.app.features.routes.presentation.radar.ProximityAlertsViewModel
 import com.ecoruta.app.features.routes.presentation.radar.RadarActions
 import com.ecoruta.app.features.routes.presentation.radar.RadarScreen
-import com.ecoruta.app.features.routes.presentation.radar.RadarUiState
-
-private val SampleNeighborhoods = listOf(
-    Neighborhood("ejemplo-la-esperanza", "La Esperanza"),
-    Neighborhood("ejemplo-el-principe", "El Príncipe"),
-    Neighborhood("ejemplo-san-nicolas", "San Nicolás"),
-)
+import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 private val SampleNotifications = listOf(
     AppNotification(
         id = "NOT-01",
         kind = NotificationKind.PROXIMITY,
         label = "Alerta de proximidad",
-        title = "El camión recolector se acerca a La Esperanza",
+        title = "El camión recolector se acerca a tu barrio",
         body = "Prepara tus residuos ordinarios para la recolección.",
         createdAtMillis = 1_760_100_000_000L,
         read = false,
-        referenceId = "ejemplo-la-esperanza",
+        referenceId = null,
     ),
 )
 
@@ -144,29 +138,23 @@ private fun NavGraphBuilder.neighborhoodDestinations(
 
     listOf(true, false).forEach { signedIn ->
         composable(if (signedIn) EcoRutaDestination.NEIGHBORHOOD_SELECTION else EcoRutaDestination.GUEST_NEIGHBORHOOD_SELECTION) {
-            var state by remember {
-                mutableStateOf(
-                    NeighborhoodSelectionUiState(
-                        isLoading = false,
-                        neighborhoods = SampleNeighborhoods,
-                        selectedId = SampleNeighborhoods.first().id,
-                        isSample = true,
-                    ),
-                )
-            }
+            val viewModel: NeighborhoodSelectionViewModel = hiltViewModel()
+            val state by viewModel.uiState.collectAsStateWithLifecycle()
+
             NeighborhoodSelectionScreen(
                 state = state,
                 actions = NeighborhoodSelectionActions(
                     onBack = { navController.popBackStack() },
-                    onQueryChange = { state = state.copy(query = it) },
-                    onNeighborhoodSelected = { state = state.copy(selectedId = it, selectionError = null) },
+                    onQueryChange = viewModel::onQueryChange,
+                    onNeighborhoodSelected = viewModel::onNeighborhoodSelected,
                     onContinue = {
-                        val id = state.selectedId ?: SampleNeighborhoods.first().id
+                        val selectedId = viewModel.validateAndGetSelectedId() ?: return@NeighborhoodSelectionActions
                         navController.navigate(
-                            if (signedIn) EcoRutaDestination.neighborhoodRoutes(id) else EcoRutaDestination.guestNeighborhoodRoutes(id),
+                            if (signedIn) EcoRutaDestination.neighborhoodRoutes(selectedId)
+                            else EcoRutaDestination.guestNeighborhoodRoutes(selectedId),
                         ) { launchSingleTop = true }
                     },
-                    onRetry = {},
+                    onRetry = viewModel::onRetry,
                     onTabClick = tabClick(signedIn),
                 ),
             )
@@ -180,9 +168,13 @@ private fun NavGraphBuilder.neighborhoodDestinations(
             val viewModel: NeighborhoodRoutesViewModel = hiltViewModel()
             val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-            // Pide al ViewModel la ruta del barrio que llega en la navegación
+            // Pide al ViewModel la ruta real y suscripción Realtime del barrio seleccionado
             LaunchedEffect(id) {
                 viewModel.setNeighborhood(id)
+            }
+            // Refresca el radio del radar al regresar desde RadarScreen sin recargar la ruta completa
+            LaunchedEffect(Unit) {
+                viewModel.refreshRadar()
             }
 
             RouteScreen(
@@ -204,13 +196,17 @@ private fun NavGraphBuilder.neighborhoodDestinations(
 
     composable(EcoRutaDestination.RADAR, arguments = idArgument) { entry ->
         val id = entry.arguments?.getString(EcoRutaDestination.ARG_ID).orEmpty()
-        val neighborhood = SampleNeighborhoods.find { it.id == id } ?: SampleNeighborhoods.first()
         val viewModel: ProximityAlertsViewModel = hiltViewModel()
         val state by viewModel.uiState.collectAsStateWithLifecycle()
         val context = LocalContext.current
+        val scope = rememberCoroutineScope()
 
         LaunchedEffect(id) {
-            viewModel.setNeighborhood(id, neighborhood.name)
+            viewModel.setNeighborhood(id, "")
+            // Captura la ubicación GPS actual del ciudadano si tiene permiso para centrar su geocerca
+            context.getCurrentCoordinates()?.let { (lat, lng) ->
+                viewModel.setCitizenLocation(lat, lng)
+            }
         }
 
         LaunchedEffect(viewModel) {
@@ -240,7 +236,18 @@ private fun NavGraphBuilder.neighborhoodDestinations(
                 },
                 onRadiusChange = viewModel::onRadiusChange,
                 onNotificationsChange = viewModel::onNotificationsChange,
-                onSave = viewModel::onSave,
+                onSave = {
+                    viewModel.onSave()
+                    // Sincroniza el token FCM actual en segundo plano cuando las alertas quedan activas
+                    if (state.notificationsEnabled) {
+                        scope.launch {
+                            runCatching { FirebaseMessaging.getInstance().token.await() }
+                                .getOrNull()
+                                ?.takeIf { it.isNotBlank() }
+                                ?.let { viewModel.registerPushToken(it) }
+                        }
+                    }
+                },
                 onNotificationsDenied = { showNotice(context.getString(R.string.radar_notifications_denied)) },
                 onTabClick = { tab -> navController.navigateToCitizenTab(tab) },
             ),
@@ -258,9 +265,15 @@ private fun NavGraphBuilder.neighborhoodDestinations(
         val id = entry.arguments?.getString(EcoRutaDestination.ARG_ID).orEmpty()
         val radius = entry.arguments?.getInt(EcoRutaDestination.ARG_RADIUS) ?: 500
         val enabled = entry.arguments?.getBoolean(EcoRutaDestination.ARG_NOTIFICATIONS_ENABLED) ?: true
-        val neighborhood = SampleNeighborhoods.find { it.id == id } ?: SampleNeighborhoods.first()
+        val viewModel: ProximityAlertsViewModel = hiltViewModel()
+        val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+        LaunchedEffect(id) {
+            viewModel.setNeighborhood(id, "")
+        }
+
         ProximityAlertScreen(
-            neighborhoodName = neighborhood.name,
+            neighborhoodName = state.neighborhoodName,
             radiusMeters = radius,
             notificationsEnabled = enabled,
             onViewRoute = {
