@@ -168,4 +168,130 @@ class CouponDirectoryViewModelTest {
 
         assertEquals(RedemptionStep.INSUFFICIENT, viewModel.redemptionState.value.step)
     }
+
+    @Test
+    fun loadCatalog_whileLoading_showsLoading() = runTest {
+        val viewModel = createViewModel()
+
+        assertTrue(viewModel.catalogState.value.isLoading)
+        advanceUntilIdle()
+        assertFalse(viewModel.catalogState.value.isLoading)
+        assertNull(viewModel.catalogState.value.error)
+    }
+
+    @Test
+    fun loadCatalog_hidesCouponsWithoutStock() = runTest {
+        fakeGamificationRepository.catalogCoupons[1] =
+            fakeGamificationRepository.catalogCoupons[1].copy(availableQuantity = 0)
+
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        val ids = viewModel.catalogState.value.coupons.map { it.id }
+        assertEquals(listOf("CUP-01"), ids)
+    }
+
+    @Test
+    fun loadCatalog_retryAfterFailure_clearsError() = runTest {
+        fakeGamificationRepository.error = RuntimeException("Network error")
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        assertNotNull(viewModel.catalogState.value.error)
+
+        fakeGamificationRepository.error = null
+        viewModel.loadCatalog()
+        advanceUntilIdle()
+
+        assertNull(viewModel.catalogState.value.error)
+        assertEquals(fakeGamificationRepository.catalogCoupons.size, viewModel.catalogState.value.coupons.size)
+    }
+
+    @Test
+    fun redemptionMode_whileLoading_showsLoading() = runTest {
+        val viewModel = createViewModel(couponId = "CUP-01")
+
+        assertTrue(viewModel.redemptionState.value.isLoading)
+        advanceUntilIdle()
+        assertFalse(viewModel.redemptionState.value.isLoading)
+    }
+
+    @Test
+    fun onRedeemConfirmed_success_exposesReceiptAndDiscountsBalance() = runTest {
+        fakeProfileRepository.currentProfile = fakeProfileRepository.currentProfile.copy(ecoPoints = 1_250)
+        fakeGamificationRepository.balance = 1_250
+        val viewModel = createViewModel(couponId = "CUP-01")
+        advanceUntilIdle()
+
+        viewModel.onConfirmRedemption()
+        viewModel.onRedeemConfirmed()
+        advanceUntilIdle()
+
+        val receipt = viewModel.redemptionState.value.receipt
+        assertNotNull(receipt)
+        assertEquals(800, receipt?.balanceAfter)
+        assertEquals(450, receipt?.redeemedCoupon?.pointsSpent)
+        assertEquals(800, fakeGamificationRepository.balance)
+        assertFalse(viewModel.redemptionState.value.isRedeeming)
+    }
+
+    @Test
+    fun onRedeemConfirmed_whileRedeeming_showsRedeeming() = runTest {
+        val viewModel = createViewModel(couponId = "CUP-01")
+        advanceUntilIdle()
+
+        viewModel.onConfirmRedemption()
+        viewModel.onRedeemConfirmed()
+
+        assertTrue(viewModel.redemptionState.value.isRedeeming)
+        advanceUntilIdle()
+        assertFalse(viewModel.redemptionState.value.isRedeeming)
+    }
+
+    @Test
+    fun onRedeemConfirmed_insufficientBalance_isRejectedWithoutChangingBalance() = runTest {
+        fakeProfileRepository.currentProfile = fakeProfileRepository.currentProfile.copy(ecoPoints = 1_250)
+        fakeGamificationRepository.balance = 100
+        val redeemedBefore = fakeGamificationRepository.redeemedCoupons.size
+        val viewModel = createViewModel(couponId = "CUP-01")
+        advanceUntilIdle()
+
+        viewModel.onConfirmRedemption()
+        viewModel.onRedeemConfirmed()
+        advanceUntilIdle()
+
+        val state = viewModel.redemptionState.value
+        assertNotNull(state.error)
+        assertNull(state.receipt)
+        assertFalse(state.isRedeeming)
+        assertEquals(100, fakeGamificationRepository.balance)
+        assertEquals(redeemedBefore, fakeGamificationRepository.redeemedCoupons.size)
+    }
+
+    @Test
+    fun onRedeemConfirmed_onFailure_keepsBalanceUnchanged() = runTest {
+        fakeGamificationRepository.redeemError = RuntimeException("Redeem failed")
+        val balanceBefore = fakeGamificationRepository.balance
+        val viewModel = createViewModel(couponId = "CUP-01")
+        advanceUntilIdle()
+
+        viewModel.onConfirmRedemption()
+        viewModel.onRedeemConfirmed()
+        advanceUntilIdle()
+
+        assertEquals(balanceBefore, fakeGamificationRepository.balance)
+        assertFalse(viewModel.redemptionState.value.isRedeeming)
+    }
+
+    @Test
+    fun onRedeemConfirmed_inCatalogMode_doesNotRedeem() = runTest {
+        val redeemedBefore = fakeGamificationRepository.redeemedCoupons.size
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onRedeemConfirmed()
+        advanceUntilIdle()
+
+        assertEquals(redeemedBefore, fakeGamificationRepository.redeemedCoupons.size)
+        assertFalse(viewModel.redemptionState.value.isRedeeming)
+    }
 }
