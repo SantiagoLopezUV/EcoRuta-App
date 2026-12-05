@@ -235,6 +235,56 @@ class ListingsViewModelTest {
     }
 
     @Test
+    fun publish_asBusiness_createsListingThroughSameFlow() = runTest {
+        fakeProfileRepository.currentProfile = fakeProfileRepository.currentProfile.copy(
+            id = "biz-profile-777",
+            activeRole = UserRole.COMERCIO,
+            approvedRoles = setOf(UserRole.CIUDADANO, UserRole.COMERCIO),
+        )
+        viewModel = ListingsViewModel(fakeCircularEconomyRepository, fakeProfileRepository)
+        advanceUntilIdle()
+        val initialCount = fakeCircularEconomyRepository.listings.size
+
+        viewModel.onMaterialSelected(MaterialType.CARTON)
+        viewModel.onVolumeSelected(MaterialVolume.VOLUMINOSO)
+        viewModel.onAddressChange("Calle 25 #30-12")
+        var successCalled = false
+        viewModel.publish(onSuccess = { successCalled = true })
+        advanceUntilIdle()
+
+        assertTrue(successCalled)
+        assertEquals(initialCount + 1, fakeCircularEconomyRepository.listings.size)
+        val loaded = viewModel.homeState.value as RecyclingHomeUiState.Loaded
+        val created = loaded.publications.first()
+        assertEquals(UserRole.COMERCIO, loaded.activeRole)
+        assertEquals(MaterialType.CARTON, created.material)
+        assertTrue(created.isBusinessListing)
+        assertEquals("biz-profile-777", created.businessId)
+    }
+
+    @Test
+    fun publish_asCitizen_createsListingWithoutBusinessLink() = runTest {
+        viewModel = ListingsViewModel(fakeCircularEconomyRepository, fakeProfileRepository)
+        advanceUntilIdle()
+        val initialCount = fakeCircularEconomyRepository.listings.size
+
+        viewModel.onMaterialSelected(MaterialType.CARTON)
+        viewModel.onVolumeSelected(MaterialVolume.VOLUMINOSO)
+        viewModel.onAddressChange("Calle 25 #30-12")
+        var successCalled = false
+        viewModel.publish(onSuccess = { successCalled = true })
+        advanceUntilIdle()
+
+        assertTrue(successCalled)
+        assertEquals(initialCount + 1, fakeCircularEconomyRepository.listings.size)
+        val loaded = viewModel.homeState.value as RecyclingHomeUiState.Loaded
+        val created = loaded.publications.first()
+        assertEquals(UserRole.CIUDADANO, loaded.activeRole)
+        assertFalse(created.isBusinessListing)
+        assertNull(created.businessId)
+    }
+
+    @Test
     fun publish_missingVolume_setsVolumeError() = runTest {
         viewModel = ListingsViewModel(fakeCircularEconomyRepository, fakeProfileRepository)
         advanceUntilIdle()
