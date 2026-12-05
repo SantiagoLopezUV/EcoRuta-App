@@ -5,14 +5,12 @@ package com.ecoruta.app.features.routes.presentation.map
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -24,7 +22,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -43,28 +40,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.ecoruta.app.R
+import com.ecoruta.app.core.common.utils.hasLocationPermission
 import com.ecoruta.app.core.navigation.components.CitizenTab
 import com.ecoruta.app.core.navigation.components.EcoBottomBar
 import com.ecoruta.app.core.ui.components.EcoErrorMessage
+import com.ecoruta.app.core.ui.components.EcoGoogleRouteMap
 import com.ecoruta.app.core.ui.components.EcoInfoHint
+import com.ecoruta.app.core.ui.components.EcoMapStop
 import com.ecoruta.app.core.ui.components.EcoPrimaryButton
 import com.ecoruta.app.core.ui.components.EcoServiceCard
 import com.ecoruta.app.core.ui.components.EcoStatusChip
@@ -75,7 +68,6 @@ import com.ecoruta.app.core.ui.theme.EcoAccent
 import com.ecoruta.app.core.ui.theme.EcoBlack
 import com.ecoruta.app.core.ui.theme.EcoBorder
 import com.ecoruta.app.core.ui.theme.EcoFieldBackground
-import com.ecoruta.app.core.ui.theme.EcoGreenSecondary
 import com.ecoruta.app.core.ui.theme.EcoPrimary
 import com.ecoruta.app.core.ui.theme.EcoRutaTheme
 import com.ecoruta.app.core.ui.theme.EcoSubtitle
@@ -446,89 +438,60 @@ fun RouteScreen(state: RouteUiState, isSignedIn: Boolean, actions: RouteActions)
     }
 }
 
-private val RoutePoints = listOf(
-    0.16f to 0.86f, 0.16f to 0.44f, 0.46f to 0.44f, 0.46f to 0.14f, 0.88f to 0.14f, 0.88f to 0.66f, 0.30f to 0.66f,
-)
-
 @Composable
 private fun RouteMap(route: CollectionRoute) {
+    val context = LocalContext.current
+    val inPreview = LocalInspectionMode.current
+    val showMyLocation = !inPreview && context.hasLocationPermission()
     val mapDescription = stringResource(R.string.route_map_description, route.neighborhood.name)
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(208.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(EcoFieldBackground)
-            .semantics { contentDescription = mapDescription },
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val cols = 3
-            val rows = 3
-            val gap = 18.dp.toPx()
-            val blockW = (size.width - gap * (cols + 1)) / cols
-            val blockH = (size.height - gap * (rows + 1)) / rows
-            for (r in 0 until rows) for (c in 0 until cols) {
-                val isPark = r == 0 && c == 1
-                drawRoundRect(
-                    color = if (isPark) EcoAccent else Color.White,
-                    topLeft = Offset(gap + c * (blockW + gap), gap + r * (blockH + gap)),
-                    size = Size(blockW, blockH),
-                    cornerRadius = CornerRadius(6.dp.toPx()),
-                )
-            }
-            val path = Path()
-            RoutePoints.forEachIndexed { index, (x, y) ->
-                if (index == 0) path.moveTo(x * size.width, y * size.height) else path.lineTo(x * size.width, y * size.height)
-            }
-            drawPath(path, color = EcoPrimary, style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            val (sx, sy) = RoutePoints.first()
-            drawCircle(color = EcoAccent, radius = 6.dp.toPx(), center = Offset(sx * size.width, sy * size.height))
-            drawCircle(color = Color.White, radius = 2.5.dp.toPx(), center = Offset(sx * size.width, sy * size.height))
-        }
-        val pinX = maxWidth * 0.46f - 20.dp
-        val pinY = maxHeight * 0.66f - 20.dp
-        Box(
-            modifier = Modifier
-                .offset(x = pinX, y = pinY)
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(EcoGreenSecondary),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(painterResource(R.drawable.ic_map_pin_white), contentDescription = null, tint = Color.Unspecified, modifier = Modifier.size(22.dp))
-        }
-        Text(
-            text = route.neighborhood.name,
-            style = EcoTextStyles.FieldLabel,
-            color = EcoTitle,
-            modifier = Modifier
-                .offset(x = pinX + 44.dp, y = pinY + 22.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(EcoWhite)
-                .padding(horizontal = 6.dp, vertical = 2.dp),
+    val stops = route.stops.map { stop ->
+        EcoMapStop(
+            id = stop.id,
+            sequenceOrder = stop.sequenceOrder,
+            label = stop.label,
+            latitude = stop.latitude,
+            longitude = stop.longitude,
+            visited = stop.visited,
         )
-        Text(
-            text = stringResource(route.liveStatus.labelRes()),
-            style = EcoTextStyles.FieldLabel,
-            color = EcoTitle,
+    }
+
+    EcoGoogleRouteMap(
+        stops = stops,
+        description = mapDescription,
+        mapHeight = 280.dp,
+        truckLocation = route.truckLocation,
+        radarCenter = route.radarCenter,
+        radarRadiusMeters = route.radarRadiusMeters,
+        showMyLocation = showMyLocation,
+    ) {
+        Row(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(12.dp)
+                .padding(10.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(EcoWhite)
-                .padding(horizontal = 8.dp, vertical = 3.dp),
-        )
-        Text(
-            text = stringResource(R.string.report_map_illustrative),
-            style = EcoTextStyles.NavigationLabel,
-            color = EcoSubtitle,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(12.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(EcoWhite)
-                .padding(horizontal = 8.dp, vertical = 2.dp),
-        )
+                .background(EcoWhite.copy(alpha = 0.94f))
+                .padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (route.liveStatus == RouteLiveStatus.EN_CURSO) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(EcoAccent),
+                )
+            }
+            Text(
+                text = if (route.liveStatus == RouteLiveStatus.EN_CURSO) {
+                    stringResource(R.string.route_status_live_badge)
+                } else {
+                    stringResource(route.liveStatus.labelRes())
+                },
+                style = EcoTextStyles.FieldLabel,
+                color = EcoTitle,
+            )
+        }
     }
 }
 
@@ -552,7 +515,11 @@ private fun RouteCard(route: CollectionRoute, isSignedIn: Boolean, onPrimaryActi
         )
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(painterResource(R.drawable.ic_truck), contentDescription = null, tint = EcoPrimary, modifier = Modifier.size(20.dp))
-            Text(stringResource(R.string.route_ordinary, route.neighborhood.name), style = EcoTextStyles.ButtonText, color = EcoTitle)
+            Text(
+                text = route.routeName ?: stringResource(R.string.route_ordinary, route.neighborhood.name),
+                style = EcoTextStyles.ButtonText,
+                color = EcoTitle,
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             route.days.forEach { day ->
@@ -574,6 +541,53 @@ private fun RouteCard(route: CollectionRoute, isSignedIn: Boolean, onPrimaryActi
             style = EcoTextStyles.Subtitle,
             color = EcoTitle,
         )
+        route.radarRadiusMeters?.let { radius ->
+            EcoStatusChip(
+                text = stringResource(R.string.route_radar_active_badge, formatMeters(radius)),
+                background = EcoAccent.copy(alpha = 0.22f),
+                content = EcoTitle,
+            )
+        }
+        if (route.stops.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.route_stops_title, route.stops.size),
+                    style = EcoTextStyles.FieldLabel,
+                    color = EcoSubtitle,
+                )
+                route.stops.forEach { stop ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(EcoWhite)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(EcoPrimary),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stop.sequenceOrder.toString(),
+                                style = EcoTextStyles.FieldLabel,
+                                color = EcoWhite,
+                            )
+                        }
+                        Text(
+                            text = stop.label,
+                            style = EcoTextStyles.Subtitle,
+                            color = EcoTitle,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
         EcoPrimaryButton(
             text = stringResource(if (isSignedIn) R.string.route_activate_radar else R.string.route_login_for_radar),
             onClick = onPrimaryAction,

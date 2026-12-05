@@ -1,7 +1,7 @@
 package com.ecoruta.app.features.routes.presentation.radar
 
 // ViewModel para la configuración del radar de proximidad y gestión de alertas
-// Modifica el radio de cobertura (100 m a 1000 m), gestiona token FCM, cálculo de distancia geodésica
+// Modifica el radio de cobertura 100 m a 1000 m, gestiona token FCM, cálculo de distancia geodésica
 // y emisión de alertas de proximidad (una única vez por pasada)
 
 import androidx.lifecycle.ViewModel
@@ -39,17 +39,37 @@ class ProximityAlertsViewModel @Inject constructor(
     val events: Flow<ProximityAlertEvent> = _events.receiveAsFlow()
 
     fun setNeighborhood(id: String, name: String) {
-        _uiState.update { it.copy(neighborhoodId = id, neighborhoodName = name) }
+        val cleanId = id.trim()
+        val cleanName = name.trim()
+        _uiState.update {
+            it.copy(
+                neighborhoodId = cleanId,
+                neighborhoodName = cleanName.ifBlank { it.neighborhoodName },
+            )
+        }
         viewModelScope.launch {
-            repository.getRadarConfig(id).onSuccess { config ->
+            var resolvedName = cleanName
+            repository.getRadarConfig(cleanId).onSuccess { config ->
                 if (config != null) {
+                    if (resolvedName.isBlank() && config.neighborhoodName.isNotBlank()) {
+                        resolvedName = config.neighborhoodName
+                    }
                     _uiState.update {
                         it.copy(
+                            neighborhoodName = resolvedName.ifBlank { it.neighborhoodName },
                             radiusMeters = config.radiusMeters,
                             notificationsEnabled = config.notificationsEnabled,
                             citizenLatitude = config.referenceLatitude ?: it.citizenLatitude,
                             citizenLongitude = config.referenceLongitude ?: it.citizenLongitude,
                         )
+                    }
+                }
+            }
+            if (resolvedName.isBlank() && cleanId.isNotBlank()) {
+                repository.getNeighborhoods().onSuccess { areas ->
+                    val found = areas.firstOrNull { it.id == cleanId }?.name
+                    if (!found.isNullOrBlank()) {
+                        _uiState.update { it.copy(neighborhoodName = found) }
                     }
                 }
             }
