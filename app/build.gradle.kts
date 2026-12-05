@@ -27,6 +27,7 @@ fun getEnvProperty(key: String): String {
 }
 // si no se define Cloud, Phone o USB en SUPABASE_ENV, toma por defecto el local
 val activeEnv = getEnvProperty("SUPABASE_ENV").ifEmpty { "LOCAL" }.uppercase()
+val mapsApiKey = getEnvProperty("MAPS_API_KEY")
 
 // Se pasa por parametro la variable de entorno que se necesita, la cual viene de local.properties
 val (activeUrl, activeKey) = when (activeEnv)
@@ -69,6 +70,10 @@ android {
         buildConfigField("String", "SUPABASE_URL", "\"$activeUrl\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"$activeKey\"")
         buildConfigField("String", "SUPABASE_ENV", "\"$activeEnv\"") // Para saber en logs cuál está activo
+
+        // Inyección segura de la clave de Google Maps
+        manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
+        buildConfigField("Boolean", "HAS_MAPS_API_KEY", mapsApiKey.isNotBlank().toString())
     }
 
     buildTypes {

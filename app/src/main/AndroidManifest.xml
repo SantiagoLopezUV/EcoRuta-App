@@ -58,6 +58,11 @@
             </intent-filter>
         </activity>
 
+        <!-- Clave de Google Maps SDK for Android inyectada desde local.properties -->
+        <meta-data
+            android:name="com.google.android.geo.API_KEY"
+            android:value="${MAPS_API_KEY}" />
+
         <!-- Comparte con la cámara del sistema el archivo donde guardar la foto del reporte. -->
         <provider
             android:name="androidx.core.content.FileProvider"
