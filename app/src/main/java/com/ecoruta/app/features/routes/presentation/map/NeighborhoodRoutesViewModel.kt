@@ -9,11 +9,13 @@ import com.ecoruta.app.features.routes.domain.model.NeighborhoodRoute
 import com.ecoruta.app.features.routes.domain.repository.NeighborhoodRouteRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @HiltViewModel
@@ -29,8 +31,9 @@ class NeighborhoodRoutesViewModel @Inject constructor(
 
     // Carga la ruta del barrio recibido y no repite la consulta si el barrio no cambió
     fun setNeighborhood(id: String) {
-        if (id == neighborhoodId && _uiState.value !is RouteUiState.Error) return
-        neighborhoodId = id
+        val normalizedId = id.trim()
+        if (normalizedId == neighborhoodId && _uiState.value !is RouteUiState.Error) return
+        neighborhoodId = normalizedId
         load()
     }
 
@@ -51,12 +54,16 @@ class NeighborhoodRoutesViewModel @Inject constructor(
         loadJob = viewModelScope.launch {
             repository.getRouteForNeighborhood(id)
                 .onSuccess { route ->
+                    if (!isActive || neighborhoodId != id) return@launch
                     _uiState.update {
                         if (route == null) RouteUiState.NotFound
                         else RouteUiState.Loaded(route = route.toCollectionRoute(), isSample = false)
                     }
                 }
-                .onFailure {
+                .onFailure { error ->
+                    // runCatching en el repositorio captura CancellationException; se relanza para no mostrar error falso
+                    if (error is CancellationException) throw error
+                    if (!isActive || neighborhoodId != id) return@launch
                     _uiState.update { RouteUiState.Error }
                 }
         }
@@ -66,7 +73,7 @@ class NeighborhoodRoutesViewModel @Inject constructor(
 // Convierte la ruta del dominio al modelo que pinta la pantalla
 private fun NeighborhoodRoute.toCollectionRoute() = CollectionRoute(
     neighborhood = Neighborhood(id = neighborhoodId, name = neighborhoodName),
-    days = serviceDays.map(::isoDayToCalendarDay),
+    days = serviceDays.filter { it in 1..7 }.distinct().map(::isoDayToCalendarDay),
     startMinute = startMinute,
     endMinute = endMinute,
 )

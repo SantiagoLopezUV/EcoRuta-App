@@ -5,8 +5,10 @@ import com.ecoruta.app.core.testing.MainDispatcherRule
 import com.ecoruta.app.features.routes.domain.model.NeighborhoodRoute
 import com.ecoruta.app.features.routes.domain.repository.NeighborhoodRouteRepository
 import java.util.Calendar
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -130,27 +132,75 @@ class NeighborhoodRoutesViewModelTest {
 
     @Test
     fun setNeighborhood_changingBeforePreviousLoadEnds_keepsOnlyNewNeighborhood() = runTest {
+        val firstLoadGate = CompletableDeferred<Unit>()
+        repository.pendingGates["la-esperanza"] = firstLoadGate
         repository.neighborhoodsWithoutRoute += "el-principe"
 
         viewModel.setNeighborhood("la-esperanza")
+        // Deja arrancar la primera consulta suspendida antes de cambiar de barrio y cancelarla
+        runCurrent()
         viewModel.setNeighborhood("el-principe")
         advanceUntilIdle()
 
         assertEquals(RouteUiState.NotFound, viewModel.uiState.value)
     }
 
-    // Envuelve el fake compartido para simular barrios sin ruta y registrar las consultas
+    @Test
+    fun setNeighborhood_trimsWhitespaceAndDeduplicates() = runTest {
+        viewModel.setNeighborhood("  la-esperanza  ")
+        advanceUntilIdle()
+        viewModel.setNeighborhood("la-esperanza")
+        advanceUntilIdle()
+
+        assertEquals(listOf("la-esperanza"), repository.requestedIds)
+        val state = viewModel.uiState.value as RouteUiState.Loaded
+        assertEquals("la-esperanza", state.route.neighborhood.id)
+    }
+
+    @Test
+    fun isoDayToCalendarDay_mapsFullWeekIncludingSaturdayAndSunday() {
+        assertEquals(Calendar.MONDAY, isoDayToCalendarDay(1))
+        assertEquals(Calendar.TUESDAY, isoDayToCalendarDay(2))
+        assertEquals(Calendar.WEDNESDAY, isoDayToCalendarDay(3))
+        assertEquals(Calendar.THURSDAY, isoDayToCalendarDay(4))
+        assertEquals(Calendar.FRIDAY, isoDayToCalendarDay(5))
+        assertEquals(Calendar.SATURDAY, isoDayToCalendarDay(6))
+        assertEquals(Calendar.SUNDAY, isoDayToCalendarDay(7))
+    }
+
+    @Test
+    fun setNeighborhood_filtersInvalidAndDuplicateServiceDays() = runTest {
+        repository.customServiceDays["la-esperanza"] = listOf(0, 6, 7, 7, 8)
+
+        viewModel.setNeighborhood("la-esperanza")
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value as RouteUiState.Loaded
+        assertEquals(listOf(Calendar.SATURDAY, Calendar.SUNDAY), state.route.days)
+    }
+
+    // Envuelve el fake compartido para simular barrios sin ruta, suspensiones y días personalizados
     private class RoutesByNeighborhoodRepository(
         private val fake: FakeNeighborhoodRouteRepository,
     ) : NeighborhoodRouteRepository by fake {
 
         val neighborhoodsWithoutRoute = mutableSetOf<String>()
         val requestedIds = mutableListOf<String>()
+        val pendingGates = mutableMapOf<String, CompletableDeferred<Unit>>()
+        val customServiceDays = mutableMapOf<String, List<Int>>()
 
         override suspend fun getRouteForNeighborhood(neighborhoodId: String): Result<NeighborhoodRoute?> {
             requestedIds += neighborhoodId
-            return fake.getRouteForNeighborhood(neighborhoodId).map { route ->
-                if (neighborhoodId in neighborhoodsWithoutRoute) null else route
+            // Simula runCatching real que captura CancellationException cuando la corrutina en curso se cancela
+            return runCatching {
+                pendingGates[neighborhoodId]?.await()
+                val route = fake.getRouteForNeighborhood(neighborhoodId).getOrThrow()
+                when {
+                    neighborhoodId in neighborhoodsWithoutRoute -> null
+                    route == null -> null
+                    neighborhoodId in customServiceDays -> route.copy(serviceDays = customServiceDays.getValue(neighborhoodId))
+                    else -> route
+                }
             }
         }
     }
