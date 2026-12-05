@@ -18,6 +18,9 @@ class FakeGamificationRepository : GamificationRepository {
     // Saldo inicial de EcoPuntos simulado para las pruebas
     var balance: Int = 1_250
 
+    // Fecha fija del servidor simulado para revisar el vencimiento de los cupones en el canje
+    var nowMillis: Long = 1_760_200_000_000L
+
     // Historial de movimientos de ejemplo en memoria
     val movements = mutableListOf(
         PointsTransaction("MOV-01", "Entrega de material reciclable", 1_760_100_000_000L, 80),
@@ -128,11 +131,15 @@ class FakeGamificationRepository : GamificationRepository {
             val coupon = availableCoupons.find { it.id == couponId }
                 ?: error("Cupón no encontrado con id: $couponId")
 
+            // Revisa existencias, vencimiento y saldo en el mismo orden que la función del backend
+            check(coupon.availableQuantity > 0) { "El cupón se ha agotado." }
+            check(coupon.validUntilMillis >= nowMillis) { "El cupón ha expirado." }
             require(balance >= coupon.pointsCost) {
                 "Saldo insuficiente: tienes $balance EcoPuntos y el cupón cuesta ${coupon.pointsCost}"
             }
 
             balance -= coupon.pointsCost
+            discountStock(coupon.id)
 
             val redeemed = RedeemedBenefitCoupon(
                 id = "RED-${redeemedCoupons.size + 1}",
@@ -247,6 +254,17 @@ class FakeGamificationRepository : GamificationRepository {
     override suspend fun getMerchantCoupon(couponId: String): Result<BenefitCoupon> = result {
         coupons.find { it.id == couponId }
             ?: error("Cupón no encontrado con id: $couponId")
+    }
+
+    // Descuenta una unidad del cupón canjeado en el catálogo y en la lista del comercio
+    private fun discountStock(couponId: String) {
+        val availIndex = availableCoupons.indexOfFirst { it.id == couponId }
+        if (availIndex != -1) {
+            val current = availableCoupons[availIndex]
+            availableCoupons[availIndex] = current.copy(availableQuantity = current.availableQuantity - 1)
+        }
+        val index = coupons.indexOfFirst { it.id == couponId }
+        if (index != -1) coupons[index] = coupons[index].copy(availableQuantity = coupons[index].availableQuantity - 1)
     }
 
     private inline fun <T> result(block: () -> T): Result<T> =
