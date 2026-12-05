@@ -1,16 +1,26 @@
 package com.ecoruta.app.features.routes.domain.repository
 
-// Contrato de dominio para consulta de rutas de recolección y radar
-// Declaración abstracta de operaciones de trazados, horarios y notificaciones FCM
+// Contrato de dominio para consulta de barrios, rutas de recolección en vivo y radar de proximidad
+// Declaración abstracta de operaciones de trazados, horarios, Realtime y notificaciones FCM
 
+import com.ecoruta.app.features.routes.domain.model.NeighborhoodArea
 import com.ecoruta.app.features.routes.domain.model.NeighborhoodRoute
 import com.ecoruta.app.features.routes.domain.model.ProximityRadarConfig
+import com.ecoruta.app.features.routes.domain.model.RouteLiveUpdate
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 interface NeighborhoodRouteRepository {
-    // Consulta la información de ruta y horario para un barrio específico
+    // Obtiene el catálogo activo de barrios disponibles (public.local_areas)
+    suspend fun getNeighborhoods(): Result<List<NeighborhoodArea>> = Result.success(emptyList())
+
+    // Consulta la información de ruta, paradas GPS, estado en vivo y horario para un barrio específico
     suspend fun getRouteForNeighborhood(neighborhoodId: String): Result<NeighborhoodRoute?>
 
-    // Guarda los parámetros de configuración del radar de proximidad
+    // Escucha en tiempo real cambios de estado y ubicación GPS del camión para una ruta activa
+    fun observeRouteUpdates(routeId: String): Flow<RouteLiveUpdate> = emptyFlow()
+
+    // Guarda los parámetros de configuración del radar de proximidad en Supabase
     suspend fun saveRadarConfig(config: ProximityRadarConfig): Result<Unit>
 
     // Obtiene la configuración guardada del radar para un barrio

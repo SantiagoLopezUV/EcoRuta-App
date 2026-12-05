@@ -1,7 +1,7 @@
 package com.ecoruta.app.features.routes.presentation.map
 
 // Estado inmutable del mapa de rutas y horarios
-// Contiene barrio seleccionado, coordenadas del trazado, horarios y errores
+// Contiene barrio seleccionado, paradas reales GPS, ubicación en vivo del camión, radar y errores
 
 import androidx.annotation.StringRes
 import java.text.Normalizer
@@ -17,12 +17,27 @@ enum class RouteLiveStatus {
     FINALIZADA,
 }
 
+data class RouteStopUi(
+    val id: String,
+    val sequenceOrder: Int,
+    val label: String,
+    val latitude: Double,
+    val longitude: Double,
+    val visited: Boolean = false,
+)
+
 data class CollectionRoute(
     val neighborhood: Neighborhood,
     val days: List<Int>,
     val startMinute: Int,
     val endMinute: Int,
     val liveStatus: RouteLiveStatus = RouteLiveStatus.NO_INICIADA,
+    val routeId: String? = null,
+    val routeName: String? = null,
+    val stops: List<RouteStopUi> = emptyList(),
+    val truckLocation: Pair<Double, Double>? = null,
+    val radarCenter: Pair<Double, Double>? = null,
+    val radarRadiusMeters: Int? = null,
 )
 
 enum class NotificationKind {
