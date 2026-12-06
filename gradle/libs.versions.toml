@@ -24,7 +24,9 @@ supabase = "3.0.1"
 ktor = "3.0.0"
 
 # Maps and Geolocation
+# Se conserva Google Maps Compose listo para reactivarse a futuro; por ahora se utiliza MapLibre + OpenFreeMap (gratuito, sin API key ni facturación)
 googleMapsCompose = "6.2.1"
+maplibreAndroid = "13.7.1"
 playServicesLocation = "21.3.0"
 
 # Camera `Reports` and ML Kit `QR Scanner`
@@ -80,8 +82,9 @@ kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-
 
 
 # Maps and gps
-
+# Se conserva Google Maps Compose; actualmente el mapa activo usa MapLibre + OpenFreeMap (herramienta gratuita)
 google-maps-compose = { group = "com.google.maps.android", name = "maps-compose", version.ref = "googleMapsCompose" }
+maplibre-android = { group = "org.maplibre.gl", name = "android-sdk", version.ref = "maplibreAndroid" }
 play-services-location = { group = "com.google.android.gms", name = "play-services-location", version.ref = "playServicesLocation" }
 
 # Camera & QR

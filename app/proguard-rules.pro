@@ -19,3 +19,7 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Conserva modelos GeoJSON y fuentes de MapLibre Native en compilaciones con R8
+-keep class org.maplibre.geojson.** { *; }
+-keep class org.maplibre.android.style.sources.** { *; }
