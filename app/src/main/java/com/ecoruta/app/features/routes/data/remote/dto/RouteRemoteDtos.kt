@@ -34,7 +34,9 @@ data class RoutePointRpcDto(
 @Serializable
 data class NeighborhoodRouteRpcDto(
     @SerialName("route_id") val routeId: String,
+    @SerialName("route_code") val routeCode: String? = null,
     @SerialName("route_name") val routeName: String? = null,
+    @SerialName("coverage_description") val coverageDescription: String? = null,
     @SerialName("route_type") val routeType: String = "ordinaria",
     @SerialName("status") val status: String = "publicada",
     @SerialName("route_date") val routeDate: String? = null,
@@ -47,6 +49,12 @@ data class NeighborhoodRouteRpcDto(
     @SerialName("current_lng") val currentLng: Double? = null,
     @SerialName("last_location_at") val lastLocationAt: String? = null,
     @SerialName("points") val points: List<RoutePointRpcDto> = emptyList(),
+)
+
+@Serializable
+data class PreferredNeighborhoodDto(
+    @SerialName("local_area_id") val localAreaId: String,
+    @SerialName("neighborhood_name") val neighborhoodName: String = "",
 )
 
 @Serializable
@@ -107,13 +115,20 @@ fun NeighborhoodRouteRpcDto.toDomain(): NeighborhoodRoute {
         endMinute = endMinute,
         routeCoordinates = domainStops.map { it.latitude to it.longitude },
         routeId = routeId,
+        routeCode = routeCode?.trim()?.takeIf { it.isNotEmpty() },
         routeName = routeName?.trim()?.takeIf { it.isNotEmpty() },
+        coverageDescription = coverageDescription?.trim()?.takeIf { it.isNotEmpty() },
         status = status.toRouteTrackingStatus(),
         stops = domainStops,
         currentTruckLocation = truckLocation,
         lastLocationAt = lastLocationAt,
     )
 }
+
+fun PreferredNeighborhoodDto.toDomain(): NeighborhoodArea = NeighborhoodArea(
+    id = localAreaId,
+    name = neighborhoodName.trim(),
+)
 
 fun RouteLivePositionDto.toDomain(): RouteLiveUpdate = RouteLiveUpdate(
     routeId = routeId,

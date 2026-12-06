@@ -14,6 +14,12 @@ interface NeighborhoodRouteRepository {
     // Obtiene el catálogo activo de barrios disponibles (public.local_areas)
     suspend fun getNeighborhoods(): Result<List<NeighborhoodArea>> = Result.success(emptyList())
 
+    // Consulta el barrio preferido guardado en el perfil del ciudadano autenticado
+    suspend fun getPreferredNeighborhood(): Result<NeighborhoodArea?> = Result.success(null)
+
+    // Persiste el barrio preferido en el perfil del ciudadano autenticado
+    suspend fun savePreferredNeighborhood(neighborhoodId: String): Result<Unit> = Result.success(Unit)
+
     // Consulta la información de ruta, paradas GPS, estado en vivo y horario para un barrio específico
     suspend fun getRouteForNeighborhood(neighborhoodId: String): Result<NeighborhoodRoute?>
 
