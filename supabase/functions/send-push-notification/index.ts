@@ -1,8 +1,7 @@
-
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type",
+    "authorization, x-client-info, apikey, content-type, x-webhook-secret",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
@@ -95,6 +94,26 @@ async function getFirebaseAccessToken(
   return result.access_token;
 }
 
+// Convierte los metadatos JSONB de una notificación a pares clave-valor de texto requeridos por FCM HTTP v1
+function buildFcmDataPayload(
+  type: string,
+  notificationId?: string,
+  extraData?: unknown,
+): Record<string, string> {
+  const payload: Record<string, string> = { type };
+  if (notificationId) {
+    payload.notification_id = notificationId;
+  }
+  if (extraData && typeof extraData === "object" && !Array.isArray(extraData)) {
+    for (const [key, value] of Object.entries(extraData as Record<string, unknown>)) {
+      if (value !== null && value !== undefined) {
+        payload[key] = typeof value === "string" ? value : String(value);
+      }
+    }
+  }
+  return payload;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -107,61 +126,103 @@ Deno.serve(async (req: Request) => {
   try {
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
     const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY");
-    const serviceAccountBase64 = Deno.env.get(
-      "FIREBASE_SERVICE_ACCOUNT_BASE64",
-    );
+    const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const serviceAccountBase64 = Deno.env.get("FIREBASE_SERVICE_ACCOUNT_BASE64");
+    const expectedWebhookSecret = Deno.env.get("WEBHOOK_SECRET") ?? "ecoruta_hook_2026_tulua";
 
     if (!supabaseUrl || !supabaseAnonKey || !serviceAccountBase64) {
       throw new Error("Falta configuración del servidor.");
     }
 
-    // 1. Validar sesión de Supabase.
-    const authorization = req.headers.get("Authorization");
+    const body = await req.json();
+    const webhookSecretHeader = req.headers.get("x-webhook-secret");
+    const isWebhookRequest = webhookSecretHeader !== null;
 
-    if (!authorization?.startsWith("Bearer ")) {
-      return jsonResponse({ error: "No autenticado." }, 401);
-    }
+    let targetProfileId = "";
+    let title = "";
+    let messageBody = "";
+    let fcmData: Record<string, string> = { type: "sistema" };
+    let tokenQueryHeaders: Record<string, string>;
 
-    const userResponse = await fetch(`${supabaseUrl}/auth/v1/user`, {
-      headers: {
+    if (isWebhookRequest) {
+      // Modo automático disparado por el Database Webhook al insertar filas en public.notifications
+      if (webhookSecretHeader !== expectedWebhookSecret) {
+        return jsonResponse({ error: "Webhook no autorizado." }, 401);
+      }
+      if (!supabaseServiceRoleKey) {
+        throw new Error("Falta SUPABASE_SERVICE_ROLE_KEY para consultas de webhook.");
+      }
+
+      const record = body?.record;
+      if (!record || typeof record !== "object") {
+        return jsonResponse({ skipped: true, reason: "Payload sin registro." }, 200);
+      }
+
+      targetProfileId = typeof record.profile_id === "string" ? record.profile_id.trim() : "";
+      title = typeof record.title === "string" ? record.title.trim() : "";
+      messageBody = typeof record.body === "string" ? record.body.trim() : "";
+      const notificationType = typeof record.type === "string" && record.type.trim()
+        ? record.type.trim()
+        : "sistema";
+      const notificationId = typeof record.id === "string" ? record.id.trim() : undefined;
+
+      if (!targetProfileId || !title || !messageBody) {
+        return jsonResponse({ skipped: true, reason: "Registro de notificación incompleto." }, 200);
+      }
+
+      fcmData = buildFcmDataPayload(notificationType, notificationId, record.data);
+      tokenQueryHeaders = {
+        apikey: supabaseServiceRoleKey,
+        Authorization: `Bearer ${supabaseServiceRoleKey}`,
+      };
+    } else {
+      // Modo directo autenticado con JWT de usuario para pruebas o envíos manuales
+      const authorization = req.headers.get("Authorization");
+      if (!authorization?.startsWith("Bearer ")) {
+        return jsonResponse({ error: "No autenticado." }, 401);
+      }
+
+      const userResponse = await fetch(`${supabaseUrl}/auth/v1/user`, {
+        headers: {
+          apikey: supabaseAnonKey,
+          Authorization: authorization,
+        },
+      });
+
+      if (!userResponse.ok) {
+        return jsonResponse({ error: "Sesión inválida." }, 401);
+      }
+
+      const user = await userResponse.json();
+      targetProfileId = user.id;
+      title = typeof body.title === "string" ? body.title.trim() : "";
+      messageBody = typeof body.body === "string" ? body.body.trim() : "";
+
+      if (
+        !title || !messageBody ||
+        title.length > 100 ||
+        messageBody.length > 500
+      ) {
+        return jsonResponse({ error: "Título o mensaje inválido." }, 400);
+      }
+
+      const notificationType = typeof body.type === "string" && body.type.trim()
+        ? body.type.trim()
+        : "sistema";
+      fcmData = buildFcmDataPayload(notificationType, undefined, body.data);
+      tokenQueryHeaders = {
         apikey: supabaseAnonKey,
         Authorization: authorization,
-      },
-    });
-
-    if (!userResponse.ok) {
-      return jsonResponse({ error: "Sesión inválida." }, 401);
+      };
     }
 
-    const user = await userResponse.json();
-
-    // 2. Validar el contenido de la solicitud.
-    const body = await req.json();
-    const title = typeof body.title === "string" ? body.title.trim() : "";
-    const messageBody = typeof body.body === "string"
-      ? body.body.trim()
-      : "";
-
-    if (
-      !title || !messageBody ||
-      title.length > 100 ||
-      messageBody.length > 500
-    ) {
-      return jsonResponse({
-        error: "Título o mensaje inválido.",
-      }, 400);
-    }
-
-    // 3. Consultar únicamente los tokens del usuario autenticado.
+    // Consulta los tokens FCM registrados para el destinatario
     const tokenUrl = new URL(`${supabaseUrl}/rest/v1/user_fcm_tokens`);
     tokenUrl.searchParams.set("select", "token");
-    tokenUrl.searchParams.set("profile_id", `eq.${user.id}`);
+    tokenUrl.searchParams.set("profile_id", `eq.${targetProfileId}`);
 
     const tokensResponse = await fetch(tokenUrl, {
-      headers: {
-        apikey: supabaseAnonKey,
-        Authorization: authorization,
-      },
+      headers: tokenQueryHeaders,
     });
 
     if (!tokensResponse.ok) {
@@ -181,11 +242,8 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // 4. Obtener credenciales de Firebase desde Supabase Secrets.
-    const serviceAccount = JSON.parse(
-      atob(serviceAccountBase64),
-    );
-
+    // Obtiene credenciales de Firebase desde Supabase Secrets y firma el token OAuth2
+    const serviceAccount = JSON.parse(atob(serviceAccountBase64));
     const accessToken = await getFirebaseAccessToken(serviceAccount);
     const projectId = serviceAccount.project_id;
 
@@ -193,7 +251,7 @@ Deno.serve(async (req: Request) => {
       throw new Error("El proyecto de Firebase no está configurado.");
     }
 
-    // 5. Enviar la notificación a cada dispositivo.
+    // Envía la notificación push vía FCM HTTP v1 a cada dispositivo activo del usuario
     let sent = 0;
     let failed = 0;
 
@@ -213,9 +271,7 @@ Deno.serve(async (req: Request) => {
                 title,
                 body: messageBody,
               },
-              data: {
-                type: "sistema",
-              },
+              data: fcmData,
               android: {
                 priority: "high",
                 notification: {
@@ -231,10 +287,8 @@ Deno.serve(async (req: Request) => {
         sent++;
       } else {
         failed++;
-        // No registrar tokens ni credenciales en los logs.
         const errorDetails = await fcmResponse.text();
         console.error(`Firebase rechazó un envío: ${fcmResponse.status}`, errorDetails);
-        //console.error("Firebase rechazó un envío:", fcmResponse.status);
       }
     }
 

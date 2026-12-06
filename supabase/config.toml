@@ -424,4 +424,4 @@ enabled = true
 
 [functions.send-push-notification]
 enabled = true
-verify_jwt = true
+verify_jwt = false
