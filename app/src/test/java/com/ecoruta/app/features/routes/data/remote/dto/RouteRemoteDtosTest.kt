@@ -79,4 +79,31 @@ class RouteRemoteDtosTest {
         assertEquals(4.0792, config.referenceLatitude!!, 0.0001)
         assertEquals(-76.2018, config.referenceLongitude!!, 0.0001)
     }
+
+    @Test
+    fun neighborhoodRouteRpcDto_ordinaryVeoliaMacroRoute_mapsCodeCoverageAndOvernightScheduleWithoutStops() {
+        val dto = NeighborhoodRouteRpcDto(
+            routeId = "macro-4",
+            routeCode = "MAC4-ALVERNIA",
+            routeName = "MAC4 Alvernia",
+            coverageDescription = "Alvernia, Céspedes, Villanueva, Entre Ríos y La Rivera.",
+            routeType = "ordinaria",
+            status = "publicada",
+            localAreaId = "area-alvernia",
+            neighborhoodName = "Alvernia",
+            serviceDays = listOf(2, 4, 6),
+            startMinute = 960,
+            endMinute = 120,
+            points = emptyList(),
+        )
+
+        val domain = dto.toDomain()
+
+        assertEquals("MAC4-ALVERNIA", domain.routeCode)
+        assertEquals("MAC4 Alvernia", domain.routeName)
+        assertEquals("Alvernia, Céspedes, Villanueva, Entre Ríos y La Rivera.", domain.coverageDescription)
+        assertEquals(960, domain.startMinute)
+        assertEquals(120, domain.endMinute)
+        assertTrue(domain.stops.isEmpty())
+    }
 }

@@ -19,6 +19,8 @@ import com.ecoruta.app.features.profile.data.repository.ProfileRepositoryImpl
 import com.ecoruta.app.features.profile.domain.repository.ProfileRepository
 import com.ecoruta.app.features.reports.data.repository.ReportRepositoryImpl
 import com.ecoruta.app.features.reports.domain.repository.ReportRepository
+import com.ecoruta.app.features.routes.data.local.PreferredNeighborhoodPreferences
+import com.ecoruta.app.features.routes.data.local.PreferredNeighborhoodStore
 import com.ecoruta.app.features.routes.data.repository.NeighborhoodRouteRepositoryImpl
 import com.ecoruta.app.features.routes.domain.repository.NeighborhoodRouteRepository
 import dagger.Binds
@@ -79,6 +81,13 @@ abstract class RepositoryModule {
     abstract fun bindNeighborhoodRouteRepository(
         impl: NeighborhoodRouteRepositoryImpl
     ): NeighborhoodRouteRepository
+
+    // Vincula las preferencias locales del barrio elegido para ingreso directo al mapa
+    @Binds
+    @Singleton
+    abstract fun bindPreferredNeighborhoodPreferences(
+        impl: PreferredNeighborhoodStore
+    ): PreferredNeighborhoodPreferences
 
     @Binds
     @Singleton

@@ -132,8 +132,9 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.supabase.functions)
 
-    //Maps & GPS: Real-Time location tracking for drivers
+    // Maps & GPS: se conserva Google Maps Compose para uso futuro; por ahora se utiliza MapLibre + OpenFreeMap (gratuito)
     implementation(libs.google.maps.compose)
+    implementation(libs.maplibre.android)
     implementation(libs.play.services.location)
 
     //Camera and QR code scanner

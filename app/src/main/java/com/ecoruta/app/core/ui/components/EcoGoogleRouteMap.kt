@@ -2,6 +2,8 @@ package com.ecoruta.app.core.ui.components
 
 // Componente reutilizable de Google Maps Compose para rutas reales, paradas numeradas,
 // geocerca de radar ciudadano y ubicación en vivo del camión recolector en Tuluá
+// Nota: se conserva listo para reactivarlo cuando exista cuenta de Facturación en Google Cloud;
+// por ahora la app utiliza EcoMapLibreRouteMap (MapLibre Native + OpenFreeMap, gratuito y sin API key)
 
 import android.graphics.Bitmap
 import android.graphics.Canvas

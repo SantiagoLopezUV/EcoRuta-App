@@ -489,6 +489,10 @@
     <string name="route_ordinary">Ruta ordinaria · %1$s</string>
     <string name="route_time_range">%1$s – %2$s</string>
     <string name="route_activate_radar">Activar radar</string>
+    <string name="route_configure_radar">Configurar radar</string>
+    <string name="route_change_neighborhood">Cambiar barrio</string>
+    <string name="route_coverage_title">Sectores cubiertos</string>
+    <string name="route_waiting_truck_hint">Cuando el chofer inicie la macro-ruta verás la ubicación del camión en vivo aquí.</string>
     <string name="route_login_for_radar">Inicia sesión para activar el radar</string>
     <string name="route_status_not_started">Aún no inicia</string>
     <string name="route_status_in_progress">En curso</string>
@@ -496,6 +500,10 @@
     <string name="route_map_description">Mapa de la ruta de recolección de %1$s</string>
     <string name="route_map_real_description">Mapa de Google Maps con la ruta de recolección en Tuluá</string>
     <string name="route_map_recenter">Centrar ruta en el mapa</string>
+    <string name="route_map_my_location">Ir a mi ubicación</string>
+    <string name="route_map_zoom_in">Acercar mapa</string>
+    <string name="route_map_zoom_out">Alejar mapa</string>
+    <string name="route_map_attribution">© OpenFreeMap · OSM</string>
     <string name="route_map_preview_placeholder">Vista previa del mapa real (%1$d paradas)</string>
     <string name="route_map_missing_key_hint">Agrega MAPS_API_KEY en local.properties para visualizar Google Maps.</string>
     <string name="route_truck_live_title">Camión recolector en vivo</string>

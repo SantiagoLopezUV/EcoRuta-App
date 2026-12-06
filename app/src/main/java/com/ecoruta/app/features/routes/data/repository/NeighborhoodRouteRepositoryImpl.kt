@@ -8,6 +8,7 @@ import android.util.Log
 import com.ecoruta.app.features.notifications.domain.repository.FcmTokenRepository
 import com.ecoruta.app.features.routes.data.remote.dto.LocalAreaDto
 import com.ecoruta.app.features.routes.data.remote.dto.NeighborhoodRouteRpcDto
+import com.ecoruta.app.features.routes.data.remote.dto.PreferredNeighborhoodDto
 import com.ecoruta.app.features.routes.data.remote.dto.RadarSubscriptionRpcDto
 import com.ecoruta.app.features.routes.data.remote.dto.RouteLivePositionDto
 import com.ecoruta.app.features.routes.data.remote.dto.toDomain
@@ -61,6 +62,28 @@ class NeighborhoodRouteRepositoryImpl @Inject constructor(
             }
             .decodeList<LocalAreaDto>()
             .map { it.toDomain() }
+    }
+
+    // Consulta el barrio preferido del ciudadano autenticado desde su perfil o suscripción de radar
+    override suspend fun getPreferredNeighborhood(): Result<NeighborhoodArea?> = runCatching {
+        if (auth.currentUserOrNull() == null) return@runCatching null
+        postgrest.rpc(function = "get_my_preferred_neighborhood")
+            .decodeList<PreferredNeighborhoodDto>()
+            .firstOrNull()
+            ?.toDomain()
+    }
+
+    // Guarda el barrio preferido en el perfil del ciudadano autenticado
+    override suspend fun savePreferredNeighborhood(neighborhoodId: String): Result<Unit> = runCatching {
+        if (auth.currentUserOrNull() == null) return@runCatching Unit
+        val resolvedUuid = resolveLocalAreaUuid(neighborhoodId.trim()) ?: return@runCatching Unit
+        postgrest.rpc(
+            function = "set_my_preferred_neighborhood",
+            parameters = buildJsonObject {
+                put("p_local_area_id", resolvedUuid)
+            },
+        )
+        Unit
     }
 
     // llama el RPC get_active_routes_by_neighborhood y mapea paradas reales y ubicación en vivo

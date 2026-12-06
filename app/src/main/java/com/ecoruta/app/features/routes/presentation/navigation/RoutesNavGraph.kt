@@ -17,12 +17,12 @@ import androidx.navigation.NavType
 import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import com.ecoruta.app.R
-import com.ecoruta.app.core.common.utils.getCurrentCoordinates
 import com.ecoruta.app.core.navigation.EcoRutaDestination
 import com.ecoruta.app.core.navigation.components.CitizenTab
 import com.ecoruta.app.core.navigation.goToPublicHomeAfterSignOut
 import com.ecoruta.app.core.navigation.navigateToCitizenTab
 import com.ecoruta.app.core.navigation.navigateToPublicTab
+import com.ecoruta.app.core.navigation.rememberCitizenLocationController
 import com.ecoruta.app.features.profile.presentation.ProfileUiState
 import com.ecoruta.app.features.profile.presentation.ProfileViewModel
 import com.ecoruta.app.features.routes.presentation.map.AppNotification
@@ -132,17 +132,45 @@ private fun NavGraphBuilder.neighborhoodDestinations(
     showNotice: (String) -> Unit,
 ) {
     val idArgument = listOf(navArgument(EcoRutaDestination.ARG_ID) { type = NavType.StringType })
+    // Permite abrir explícitamente el selector cuando el usuario toca "Cambiar barrio"
+    var allowChangeNeighborhood = false
+
     fun tabClick(signedIn: Boolean): (CitizenTab) -> Unit = { tab ->
         if (signedIn) navController.navigateToCitizenTab(tab) else navController.navigateToPublicTab(tab)
     }
 
     listOf(true, false).forEach { signedIn ->
-        composable(if (signedIn) EcoRutaDestination.NEIGHBORHOOD_SELECTION else EcoRutaDestination.GUEST_NEIGHBORHOOD_SELECTION) {
+        val selectionRoute = if (signedIn) EcoRutaDestination.NEIGHBORHOOD_SELECTION else EcoRutaDestination.GUEST_NEIGHBORHOOD_SELECTION
+
+        composable(selectionRoute) {
             val viewModel: NeighborhoodSelectionViewModel = hiltViewModel()
             val state by viewModel.uiState.collectAsStateWithLifecycle()
+            val autoOpenId by viewModel.autoOpenNeighborhoodId.collectAsStateWithLifecycle()
+            val isCheckingSaved by viewModel.isCheckingSavedNeighborhood.collectAsStateWithLifecycle()
+
+            LaunchedEffect(Unit) {
+                val forceChange = allowChangeNeighborhood
+                allowChangeNeighborhood = false
+                viewModel.resolveInitialSelection(allowChangeSelection = forceChange)
+            }
+
+            // Si ya existe un barrio guardado y no pidió cambiarlo, entra directo al mapa de su macro-ruta
+            LaunchedEffect(autoOpenId) {
+                val targetId = autoOpenId ?: return@LaunchedEffect
+                viewModel.consumeAutoOpen()
+                val destination = if (signedIn) {
+                    EcoRutaDestination.neighborhoodRoutes(targetId)
+                } else {
+                    EcoRutaDestination.guestNeighborhoodRoutes(targetId)
+                }
+                navController.navigate(destination) {
+                    popUpTo(selectionRoute) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
 
             NeighborhoodSelectionScreen(
-                state = state,
+                state = if (isCheckingSaved || autoOpenId != null) state.copy(isLoading = true) else state,
                 actions = NeighborhoodSelectionActions(
                     onBack = { navController.popBackStack() },
                     onQueryChange = viewModel::onQueryChange,
@@ -152,7 +180,10 @@ private fun NavGraphBuilder.neighborhoodDestinations(
                         navController.navigate(
                             if (signedIn) EcoRutaDestination.neighborhoodRoutes(selectedId)
                             else EcoRutaDestination.guestNeighborhoodRoutes(selectedId),
-                        ) { launchSingleTop = true }
+                        ) {
+                            popUpTo(selectionRoute) { inclusive = true }
+                            launchSingleTop = true
+                        }
                     },
                     onRetry = viewModel::onRetry,
                     onTabClick = tabClick(signedIn),
@@ -182,6 +213,10 @@ private fun NavGraphBuilder.neighborhoodDestinations(
                 isSignedIn = signedIn,
                 actions = RouteActions(
                     onBack = { navController.popBackStack() },
+                    onChangeNeighborhood = {
+                        allowChangeNeighborhood = true
+                        navController.navigate(selectionRoute) { launchSingleTop = true }
+                    },
                     onPrimaryAction = {
                         navController.navigate(if (signedIn) EcoRutaDestination.radar(id) else EcoRutaDestination.LOGIN) {
                             launchSingleTop = true
@@ -203,11 +238,13 @@ private fun NavGraphBuilder.neighborhoodDestinations(
 
         LaunchedEffect(id) {
             viewModel.setNeighborhood(id, "")
-            // Captura la ubicación GPS actual del ciudadano si tiene permiso para centrar su geocerca
-            context.getCurrentCoordinates()?.let { (lat, lng) ->
-                viewModel.setCitizenLocation(lat, lng)
-            }
         }
+
+        // Solicita ubicación GPS opcional para centrar la geocerca del radar en la posición real del ciudadano
+        rememberCitizenLocationController(
+            autoRequestOnFirstOpen = true,
+            onCoordinatesCaptured = viewModel::setCitizenLocation,
+        )
 
         LaunchedEffect(viewModel) {
             viewModel.events.collect { event ->
@@ -230,6 +267,7 @@ private fun NavGraphBuilder.neighborhoodDestinations(
             actions = RadarActions(
                 onBack = { navController.popBackStack() },
                 onChangeNeighborhood = {
+                    allowChangeNeighborhood = true
                     if (!navController.popBackStack(EcoRutaDestination.NEIGHBORHOOD_SELECTION, inclusive = false)) {
                         navController.navigate(EcoRutaDestination.NEIGHBORHOOD_SELECTION) { launchSingleTop = true }
                     }
