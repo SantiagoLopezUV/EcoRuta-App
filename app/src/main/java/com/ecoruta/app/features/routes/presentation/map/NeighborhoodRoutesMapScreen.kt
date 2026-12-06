@@ -1,7 +1,8 @@
 package com.ecoruta.app.features.routes.presentation.map
 
-// Vista composable del mapa de rutas por barrio con Google Maps Compose
-// Renderiza líneas de micro-rutas, ubicación del usuario y estado del camión
+// Vista composable del mapa de rutas por barrio
+// Renderiza paradas reales, trazado de micro-rutas, ubicación del usuario y estado en vivo del camión
+// Nota: Google Maps Compose (EcoGoogleRouteMap) se conserva disponible; por ahora se usa MapLibre + OpenFreeMap (gratuito)
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
@@ -42,8 +43,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -51,12 +50,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.ecoruta.app.R
-import com.ecoruta.app.core.common.utils.hasLocationPermission
 import com.ecoruta.app.core.navigation.components.CitizenTab
 import com.ecoruta.app.core.navigation.components.EcoBottomBar
+import com.ecoruta.app.core.navigation.rememberCitizenLocationController
 import com.ecoruta.app.core.ui.components.EcoErrorMessage
-import com.ecoruta.app.core.ui.components.EcoGoogleRouteMap
 import com.ecoruta.app.core.ui.components.EcoInfoHint
+import com.ecoruta.app.core.ui.components.EcoMapLibreRouteMap
 import com.ecoruta.app.core.ui.components.EcoMapStop
 import com.ecoruta.app.core.ui.components.EcoPrimaryButton
 import com.ecoruta.app.core.ui.components.EcoServiceCard
@@ -407,6 +406,7 @@ private fun NeighborhoodRow(neighborhood: Neighborhood, selected: Boolean, onCli
 // Pantalla del mapa de ruta y horarios de recolección del barrio seleccionado
 data class RouteActions(
     val onBack: () -> Unit = {},
+    val onChangeNeighborhood: () -> Unit = {},
     val onPrimaryAction: () -> Unit = {},
     val onRetry: () -> Unit = {},
     val onTabClick: (CitizenTab) -> Unit = {},
@@ -419,7 +419,22 @@ fun RouteScreen(state: RouteUiState, isSignedIn: Boolean, actions: RouteActions)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.route_title), style = EcoTextStyles.Title, color = EcoTitle)
             if (route != null) {
-                Text(stringResource(R.string.debris_address_in_city, route.neighborhood.name), style = EcoTextStyles.Subtitle, color = EcoSubtitle)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stringResource(R.string.debris_address_in_city, route.neighborhood.name),
+                        style = EcoTextStyles.Subtitle,
+                        color = EcoSubtitle,
+                        modifier = Modifier.weight(1f),
+                    )
+                    EcoTextLink(
+                        text = stringResource(R.string.route_change_neighborhood),
+                        onClick = actions.onChangeNeighborhood,
+                    )
+                }
             }
         }
         when (state) {
@@ -428,7 +443,10 @@ fun RouteScreen(state: RouteUiState, isSignedIn: Boolean, actions: RouteActions)
                 EcoErrorMessage(text = stringResource(R.string.route_load_error))
                 EcoTextLink(text = stringResource(R.string.action_retry), onClick = actions.onRetry)
             }
-            RouteUiState.NotFound -> EcoErrorMessage(text = stringResource(R.string.route_not_found))
+            RouteUiState.NotFound -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                EcoErrorMessage(text = stringResource(R.string.route_not_found))
+                EcoTextLink(text = stringResource(R.string.route_change_neighborhood), onClick = actions.onChangeNeighborhood)
+            }
             is RouteUiState.Loaded -> {
                 RouteMap(route = state.route)
                 RouteCard(route = state.route, isSignedIn = isSignedIn, onPrimaryAction = actions.onPrimaryAction)
@@ -440,9 +458,7 @@ fun RouteScreen(state: RouteUiState, isSignedIn: Boolean, actions: RouteActions)
 
 @Composable
 private fun RouteMap(route: CollectionRoute) {
-    val context = LocalContext.current
-    val inPreview = LocalInspectionMode.current
-    val showMyLocation = !inPreview && context.hasLocationPermission()
+    val locationController = rememberCitizenLocationController(autoRequestOnFirstOpen = true)
     val mapDescription = stringResource(R.string.route_map_description, route.neighborhood.name)
     val stops = route.stops.map { stop ->
         EcoMapStop(
@@ -455,14 +471,16 @@ private fun RouteMap(route: CollectionRoute) {
         )
     }
 
-    EcoGoogleRouteMap(
+    // Por ahora se utiliza MapLibre + OpenFreeMap (herramienta gratuita sin API key ni facturación)
+    EcoMapLibreRouteMap(
         stops = stops,
         description = mapDescription,
         mapHeight = 280.dp,
         truckLocation = route.truckLocation,
-        radarCenter = route.radarCenter,
+        radarCenter = route.radarCenter ?: locationController.state.coordinates,
         radarRadiusMeters = route.radarRadiusMeters,
-        showMyLocation = showMyLocation,
+        userLocation = locationController.state.coordinates,
+        onMyLocationClick = locationController.requestLocation,
     ) {
         Row(
             modifier = Modifier
@@ -521,19 +539,24 @@ private fun RouteCard(route: CollectionRoute, isSignedIn: Boolean, onPrimaryActi
                 color = EcoTitle,
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            route.days.forEach { day ->
-                Text(
-                    text = stringResource(dayNameRes(day)),
-                    style = EcoTextStyles.LinkText,
-                    color = EcoTitle,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(EcoWhite)
-                        .padding(vertical = 8.dp),
-                )
+        // Agrupa los días en filas de máximo 3 chips para soportar frecuencias de 3 o 6 días sin cortar texto
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            route.days.chunked(3).forEach { rowDays ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    rowDays.forEach { day ->
+                        Text(
+                            text = stringResource(dayNameRes(day)),
+                            style = EcoTextStyles.LinkText,
+                            color = EcoTitle,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(EcoWhite)
+                                .padding(vertical = 8.dp),
+                        )
+                    }
+                }
             }
         }
         Text(
@@ -547,6 +570,20 @@ private fun RouteCard(route: CollectionRoute, isSignedIn: Boolean, onPrimaryActi
                 background = EcoAccent.copy(alpha = 0.22f),
                 content = EcoTitle,
             )
+        }
+        route.coverageDescription?.let { coverage ->
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = stringResource(R.string.route_coverage_title),
+                    style = EcoTextStyles.FieldLabel,
+                    color = EcoSubtitle,
+                )
+                Text(
+                    text = coverage,
+                    style = EcoTextStyles.Subtitle,
+                    color = EcoTitle,
+                )
+            }
         }
         if (route.stops.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -587,9 +624,20 @@ private fun RouteCard(route: CollectionRoute, isSignedIn: Boolean, onPrimaryActi
                     }
                 }
             }
+        } else if (route.liveStatus == RouteLiveStatus.NO_INICIADA) {
+            Text(
+                text = stringResource(R.string.route_waiting_truck_hint),
+                style = EcoTextStyles.FieldLabel,
+                color = EcoSubtitle,
+            )
+        }
+        val primaryButtonRes = when {
+            !isSignedIn -> R.string.route_login_for_radar
+            route.radarRadiusMeters != null -> R.string.route_configure_radar
+            else -> R.string.route_activate_radar
         }
         EcoPrimaryButton(
-            text = stringResource(if (isSignedIn) R.string.route_activate_radar else R.string.route_login_for_radar),
+            text = stringResource(primaryButtonRes),
             onClick = onPrimaryAction,
             height = 48.dp,
             trailingIconRes = R.drawable.ic_arrow_right,
