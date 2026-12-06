@@ -46,6 +46,9 @@ enum class NotificationKind {
     PROXIMITY,
     DEBRIS_REQUEST,
     REPORT,
+    COUPON,
+    RECYCLING,
+    SYSTEM,
 }
 
 data class AppNotification(

@@ -777,6 +777,9 @@ private fun NotificationKind.iconRes(): Int = when (this) {
     NotificationKind.PROXIMITY -> R.drawable.ic_bell
     NotificationKind.DEBRIS_REQUEST -> R.drawable.ic_checkbox_check
     NotificationKind.REPORT -> R.drawable.ic_profile_clipboard
+    NotificationKind.COUPON -> R.drawable.ic_checkbox_check
+    NotificationKind.RECYCLING -> R.drawable.ic_recycle
+    NotificationKind.SYSTEM -> R.drawable.ic_bell
 }
 
 private fun formatNotificationDate(millis: Long): String =

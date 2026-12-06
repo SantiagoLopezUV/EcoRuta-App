@@ -23,9 +23,9 @@ import com.ecoruta.app.core.navigation.goToPublicHomeAfterSignOut
 import com.ecoruta.app.core.navigation.navigateToCitizenTab
 import com.ecoruta.app.core.navigation.navigateToPublicTab
 import com.ecoruta.app.core.navigation.rememberCitizenLocationController
+import com.ecoruta.app.features.notifications.presentation.NotificationsViewModel
 import com.ecoruta.app.features.profile.presentation.ProfileUiState
 import com.ecoruta.app.features.profile.presentation.ProfileViewModel
-import com.ecoruta.app.features.routes.presentation.map.AppNotification
 import com.ecoruta.app.features.routes.presentation.map.GuestNotificationsScreen
 import com.ecoruta.app.features.routes.presentation.map.HomeActions
 import com.ecoruta.app.features.routes.presentation.map.HomeScreen
@@ -36,7 +36,6 @@ import com.ecoruta.app.features.routes.presentation.map.NeighborhoodSelectionVie
 import com.ecoruta.app.features.routes.presentation.map.NotificationKind
 import com.ecoruta.app.features.routes.presentation.map.NotificationsActions
 import com.ecoruta.app.features.routes.presentation.map.NotificationsScreen
-import com.ecoruta.app.features.routes.presentation.map.NotificationsUiState
 import com.ecoruta.app.features.routes.presentation.map.PublicService
 import com.ecoruta.app.features.routes.presentation.map.RouteActions
 import com.ecoruta.app.features.routes.presentation.map.RouteScreen
@@ -48,27 +47,6 @@ import com.ecoruta.app.features.routes.presentation.radar.RadarScreen
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
-
-
-/*Prueba*/
-import com.ecoruta.app.core.network.supabase.supabase
-import io.github.jan.supabase.functions.functions
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-
-
-private val SampleNotifications = listOf(
-    AppNotification(
-        id = "NOT-01",
-        kind = NotificationKind.PROXIMITY,
-        label = "Alerta de proximidad",
-        title = "El camión recolector se acerca a tu barrio",
-        body = "Prepara tus residuos ordinarios para la recolección.",
-        createdAtMillis = 1_760_100_000_000L,
-        read = false,
-        referenceId = null,
-    ),
-)
 
 // Registra las rutas de inicio público, inicio ciudadano, rutas por barrio, radar y notificaciones
 fun NavGraphBuilder.routesGraph(
@@ -105,13 +83,15 @@ fun NavGraphBuilder.routesGraph(
 
     composable(EcoRutaDestination.CITIZEN_HOME) {
         val profileViewModel: ProfileViewModel = hiltViewModel()
-
-        // Prueba Notificaciones Push
-
-        val scope = rememberCoroutineScope()
+        val notificationsViewModel: NotificationsViewModel = hiltViewModel()
 
         LaunchedEffect(Unit) {
             profileViewModel.refresh()
+        }
+        LaunchedEffect(notificationsViewModel) {
+            notificationsViewModel.incomingAlert.collect { alert ->
+                showNotice("${alert.title} · ${alert.body}")
+            }
         }
         val profileState by profileViewModel.uiState.collectAsStateWithLifecycle()
         val userName = (profileState as? ProfileUiState.Loaded)?.profile?.fullName
@@ -119,31 +99,7 @@ fun NavGraphBuilder.routesGraph(
             isSignedIn = true,
             userName = userName,
             actions = HomeActions(
-                onNotificationsClick = {
-                    scope.launch {
-                        try {
-                            val response = supabase.functions.invoke(
-                                function = "send-push-notification",
-                                body = buildJsonObject {
-                                    put("title", "Prueba EcoRuta")
-                                    put(
-                                        "body",
-                                        "¡Las notificaciones push están funcionando!"
-                                    )
-                                }
-                            )
-                            check(response.status.value in 200..299) {
-                                "La función respondió con estado ${response.status.value}"
-                            }
-                        } catch (e: Exception) {
-                            showNotice(
-                                "Error al enviar la notificación: ${e.message}"
-                            )
-                        }
-                    }
-                },
-// finaliza prueba
-                    // open(EcoRutaDestination.NOTIFICATIONS) },
+                onNotificationsClick = { open(EcoRutaDestination.NOTIFICATIONS) },
                 onLogoutClick = { navController.goToPublicHomeAfterSignOut() },
                 onServiceClick = { service ->
                     open(
@@ -243,6 +199,15 @@ private fun NavGraphBuilder.neighborhoodDestinations(
             // Refresca el radio del radar al regresar desde RadarScreen sin recargar la ruta completa
             LaunchedEffect(Unit) {
                 viewModel.refreshRadar()
+            }
+
+            if (signedIn) {
+                val notificationsViewModel: NotificationsViewModel = hiltViewModel()
+                LaunchedEffect(notificationsViewModel) {
+                    notificationsViewModel.incomingAlert.collect { alert ->
+                        showNotice("${alert.title} · ${alert.body}")
+                    }
+                }
             }
 
             RouteScreen(
@@ -364,21 +329,31 @@ private fun NavGraphBuilder.neighborhoodDestinations(
 
 private fun NavGraphBuilder.notificationsDestinations(navController: NavHostController) {
     composable(EcoRutaDestination.NOTIFICATIONS) {
+        val viewModel: NotificationsViewModel = hiltViewModel()
+        val state by viewModel.uiState.collectAsStateWithLifecycle()
+
         NotificationsScreen(
-            state = NotificationsUiState.Loaded(notifications = SampleNotifications, isSample = true),
+            state = state,
             actions = NotificationsActions(
                 onBack = { navController.popBackStack() },
                 onNotificationClick = { notification ->
+                    viewModel.markAsRead(notification.id)
                     val route = when (notification.kind) {
                         NotificationKind.PROXIMITY ->
-                            notification.referenceId?.let { EcoRutaDestination.neighborhoodRoutes(it) } ?: EcoRutaDestination.NEIGHBORHOOD_SELECTION
+                            notification.referenceId?.let { EcoRutaDestination.neighborhoodRoutes(it) }
+                                ?: EcoRutaDestination.NEIGHBORHOOD_SELECTION
                         NotificationKind.DEBRIS_REQUEST -> EcoRutaDestination.MY_DEBRIS_REQUESTS
                         NotificationKind.REPORT -> EcoRutaDestination.MY_REPORTS
+                        NotificationKind.COUPON -> EcoRutaDestination.MY_COUPONS
+                        NotificationKind.RECYCLING -> EcoRutaDestination.RECYCLING
+                        NotificationKind.SYSTEM -> null
                     }
-                    navController.navigate(route) { launchSingleTop = true }
+                    if (route != null) {
+                        navController.navigate(route) { launchSingleTop = true }
+                    }
                 },
                 onGoHome = { navController.navigateToCitizenTab(CitizenTab.HOME) },
-                onRetry = {},
+                onRetry = viewModel::onRetry,
                 onTabClick = { tab -> navController.navigateToCitizenTab(tab) },
             ),
         )

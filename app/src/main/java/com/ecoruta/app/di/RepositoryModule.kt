@@ -14,7 +14,9 @@ import com.ecoruta.app.features.education.domain.repository.EducationRepository
 import com.ecoruta.app.features.gamification.data.repository.GamificationRepositoryImpl
 import com.ecoruta.app.features.gamification.domain.repository.GamificationRepository
 import com.ecoruta.app.features.notifications.data.repository.FcmTokenRepositoryImpl
+import com.ecoruta.app.features.notifications.data.repository.NotificationsRepositoryImpl
 import com.ecoruta.app.features.notifications.domain.repository.FcmTokenRepository
+import com.ecoruta.app.features.notifications.domain.repository.NotificationsRepository
 import com.ecoruta.app.features.profile.data.repository.ProfileRepositoryImpl
 import com.ecoruta.app.features.profile.domain.repository.ProfileRepository
 import com.ecoruta.app.features.reports.data.repository.ReportRepositoryImpl
@@ -94,6 +96,13 @@ abstract class RepositoryModule {
     abstract fun bindFcmTokenRepository(
         implementation: FcmTokenRepositoryImpl
     ): FcmTokenRepository
+
+    // Vincula la interfaz de bandeja de notificaciones y alertas Realtime con Supabase
+    @Binds
+    @Singleton
+    abstract fun bindNotificationsRepository(
+        impl: NotificationsRepositoryImpl
+    ): NotificationsRepository
 
     // Vincula la interfaz de economía circular y reciclaje con la implementación de Supabase
     @Binds
