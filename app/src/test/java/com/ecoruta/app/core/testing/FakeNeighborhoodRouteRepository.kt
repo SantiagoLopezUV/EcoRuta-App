@@ -29,11 +29,24 @@ class FakeNeighborhoodRouteRepository : NeighborhoodRouteRepository {
     val radarConfigs = mutableMapOf<String, ProximityRadarConfig>()
     val registeredTokens = mutableListOf<String>()
     val liveUpdatesFlow = MutableSharedFlow<RouteLiveUpdate>(extraBufferCapacity = 16)
+    var preferredNeighborhood: NeighborhoodArea? = null
+    val savedPreferredIds = mutableListOf<String>()
 
     override suspend fun getNeighborhoods(): Result<List<NeighborhoodArea>> {
         (neighborhoodsError ?: error)?.let { return Result.failure(it) }
         return Result.success(neighborhoods.toList())
     }
+
+    override suspend fun getPreferredNeighborhood(): Result<NeighborhoodArea?> =
+        result { preferredNeighborhood }
+
+    override suspend fun savePreferredNeighborhood(neighborhoodId: String): Result<Unit> =
+        result {
+            savedPreferredIds.add(neighborhoodId)
+            val area = neighborhoods.firstOrNull { it.id == neighborhoodId }
+                ?: NeighborhoodArea(neighborhoodId, neighborhoodId)
+            preferredNeighborhood = area
+        }
 
     override suspend fun getRouteForNeighborhood(neighborhoodId: String): Result<NeighborhoodRoute?> =
         result {
