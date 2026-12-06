@@ -49,6 +49,14 @@ import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
+
+/*Prueba*/
+import com.ecoruta.app.core.network.supabase.supabase
+import io.github.jan.supabase.functions.functions
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+
 private val SampleNotifications = listOf(
     AppNotification(
         id = "NOT-01",
@@ -97,6 +105,11 @@ fun NavGraphBuilder.routesGraph(
 
     composable(EcoRutaDestination.CITIZEN_HOME) {
         val profileViewModel: ProfileViewModel = hiltViewModel()
+
+        // Prueba Notificaciones Push
+
+        val scope = rememberCoroutineScope()
+
         LaunchedEffect(Unit) {
             profileViewModel.refresh()
         }
@@ -106,7 +119,31 @@ fun NavGraphBuilder.routesGraph(
             isSignedIn = true,
             userName = userName,
             actions = HomeActions(
-                onNotificationsClick = { open(EcoRutaDestination.NOTIFICATIONS) },
+                onNotificationsClick = {
+                    scope.launch {
+                        try {
+                            val response = supabase.functions.invoke(
+                                function = "send-push-notification",
+                                body = buildJsonObject {
+                                    put("title", "Prueba EcoRuta")
+                                    put(
+                                        "body",
+                                        "¡Las notificaciones push están funcionando!"
+                                    )
+                                }
+                            )
+                            check(response.status.value in 200..299) {
+                                "La función respondió con estado ${response.status.value}"
+                            }
+                        } catch (e: Exception) {
+                            showNotice(
+                                "Error al enviar la notificación: ${e.message}"
+                            )
+                        }
+                    }
+                },
+// finaliza prueba
+                    // open(EcoRutaDestination.NOTIFICATIONS) },
                 onLogoutClick = { navController.goToPublicHomeAfterSignOut() },
                 onServiceClick = { service ->
                     open(
